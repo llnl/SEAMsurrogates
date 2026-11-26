@@ -447,8 +447,6 @@ class SyntheticBayesianOptimizer(BaseBayesianOptimizer):
 
     def step(
         self,
-        df: pd.DataFrame | None = None,
-        remaining_indices: set[int] | None = None,
         x_grid: np.ndarray | None = None,
         grid_shape: tuple[int, int] | None = None,
         return_diagnostics: bool = False,
@@ -456,9 +454,22 @@ class SyntheticBayesianOptimizer(BaseBayesianOptimizer):
         """
         Perform one Bayesian optimization step.
 
-        Fits the surrogate model, selects or evaluates the next point, updates
-        the optimizer state, and returns optimization results and optional
-        diagnostics.
+        Fits the surrogate model, proposes the next point, evaluates the test
+        function there, updates the optimizer state, and returns optimization
+        results and optional diagnostics.
+
+        Args:
+            x_grid: Grid of points at which to compute diagnostics.
+            grid_shape: Shape used to reshape grid diagnostics, e.g. for plotting.
+            return_diagnostics: Whether to include GP mean and acquisition
+                diagnostics on ``x_grid`` in the returned snapshot.
+
+        Returns:
+            Snapshot dictionary with the acquired point, its value, and the
+            current best point and value, plus diagnostics if requested.
+
+        Raises:
+            ValueError: If the GP model fails to fit.
         """
         self.gp_model_fit()
         gp = self.gp_model
@@ -479,30 +490,9 @@ class SyntheticBayesianOptimizer(BaseBayesianOptimizer):
                 acq_values.reshape(grid_shape) if grid_shape is not None else acq_values
             )
 
-        if df is None:
-            x_next = self.propose_location()
-            y_next = self.evaluate_objective(x_next)
-            y_next_scalar = float(y_next[0])
-
-        else:
-            if remaining_indices is None or len(remaining_indices) == 0:
-                raise ValueError(
-                    "remaining_indices must be provided and non-empty for dataset BO."
-                )
-
-            x = df.iloc[:, :-1].to_numpy(dtype=float)
-            y = df.iloc[:, -1].to_numpy(dtype=float).reshape(-1)
-
-            remaining_list = list(remaining_indices)
-            x_remaining = x[remaining_list]
-
-            acquisition_values = self.score_candidates(x_remaining)
-            next_idx_in_remaining = int(np.argmax(acquisition_values))
-            next_index = remaining_list[next_idx_in_remaining]
-
-            x_next = x[next_index]
-            y_next_scalar = float(y[next_index])
-            snapshot["selected_index"] = next_index
+        x_next = self.propose_location()
+        y_next = self.evaluate_objective(x_next)
+        y_next_scalar = float(y_next[0])
 
         self._append_observation(x_next, y_next_scalar)
 
@@ -520,57 +510,14 @@ class SyntheticBayesianOptimizer(BaseBayesianOptimizer):
 
         return snapshot
 
-    def bayes_opt(
-        self,
-        df: pd.DataFrame | None = None,
-        n_init: int = 10,
-    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        if df is not None:
-            df = df.copy()
+    def bayes_opt(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """
+        Run Bayesian optimization on the test function for ``n_acquire`` steps.
 
-            x = df.iloc[:, :-1].to_numpy(dtype=float)
-            y = df.iloc[:, -1].to_numpy(dtype=float).reshape(-1)
-
-            n_total = len(df)
-            if n_init > n_total:
-                raise ValueError("n_init cannot exceed the number of rows in df.")
-
-            # Only for LHD / maximin-LHD matching, not for GP training
-            x_min = x.min(axis=0)
-            x_max = x.max(axis=0)
-            x_range = np.where(x_max > x_min, x_max - x_min, 1.0)
-            x_for_init = (x - x_min) / x_range
-
-            initial_indices = select_initial_dataset_indices(
-                x=x_for_init,
-                n_init=n_init,
-                method=self.init_design,
-                seed=self.seed,
-                **self.init_design_kwargs,
-            )
-            remaining_indices = set(range(n_total)) - set(initial_indices)
-
-            self.x_init = x[initial_indices].copy()
-            self.y_init = y[initial_indices].copy()
-            self.x_all_data = self.x_init.copy()
-            self.y_all_data = self.y_init.copy()
-            self.x_acquired = np.empty((0, self.x_init.shape[1]), dtype=float)
-            self.y_acquired = np.empty((0,), dtype=float)
-            self.y_max_history = np.array([np.max(self.y_all_data)], dtype=float)
-
-            for _ in range(self.n_acquire):
-                if len(remaining_indices) == 0:
-                    break
-
-                snapshot = self.step(
-                    df=df,
-                    remaining_indices=remaining_indices,
-                    return_diagnostics=False,
-                )
-                remaining_indices.remove(snapshot["selected_index"])
-
-            return self.x_all_data, self.y_all_data, self.y_max_history
-
+        Returns:
+            Tuple of all observed inputs, all observed values, and the running
+            maximum of observed values after each acquisition.
+        """
         self.x_all_data = self.x_init.copy()
         self.y_all_data = self.y_init.copy()
         self.x_acquired = np.empty((0, self.x_init.shape[1]), dtype=float)
@@ -581,11 +528,6 @@ class SyntheticBayesianOptimizer(BaseBayesianOptimizer):
             self.step(return_diagnostics=False)
 
         return self.x_all_data, self.y_all_data, self.y_max_history
-
-    def _clip_to_objective_bounds(self, x: np.ndarray) -> np.ndarray:
-        """Clip input points to the bounds of the objective function."""
-        bounds = self._get_objective_bounds().cpu().numpy()
-        return np.clip(np.asarray(x, dtype=float), bounds[0], bounds[1])
 
 
 class DatasetBayesianOptimizer(BaseBayesianOptimizer):
