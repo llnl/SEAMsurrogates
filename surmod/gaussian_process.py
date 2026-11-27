@@ -59,7 +59,7 @@ def fit_gpytorch_mll_multistart(
     build_model_and_mll,
     n_restarts: int = 10,
     seed: int | None = None,
-):
+) -> tuple[SingleTaskGP, ExactMarginalLogLikelihood, float]:
     """
     Fit a Gaussian process marginal log likelihood from multiple random starts.
 
@@ -84,8 +84,8 @@ def fit_gpytorch_mll_multistart(
         torch.manual_seed(seed)
         np.random.seed(seed)
 
-    best_model = None
-    best_mll = None
+    best_model: SingleTaskGP | None = None
+    best_mll: ExactMarginalLogLikelihood | None = None
     best_loss = float("inf")
 
     for i in range(n_restarts):
@@ -345,14 +345,15 @@ class GPSurrogate:
             input_transform=input_transform,
             outcome_transform=outcome_transform,
         )
-        self.model.likelihood.noise_covar.register_constraint(
+        likelihood: Any = self.model.likelihood
+        likelihood.noise_covar.register_constraint(
             "raw_noise",
             Interval(*self.noise_bounds),
         )
         if self.fixed_noise is not None:
             with torch.no_grad():
-                self.model.likelihood.noise = float(self.fixed_noise)
-            self.model.likelihood.raw_noise.requires_grad_(False)
+                likelihood.noise = float(self.fixed_noise)
+            likelihood.raw_noise.requires_grad_(False)
 
         self.mll = ExactMarginalLogLikelihood(self.model.likelihood, self.model)
 
@@ -410,7 +411,7 @@ class GPSurrogate:
         self.model.eval()
 
         with torch.no_grad():
-            posterior = self.model.posterior(x_tensor)
+            posterior: Any = self.model.posterior(x_tensor)
             if include_nugget:
                 mvn = posterior.mvn
                 posterior = self.model.likelihood(mvn)
@@ -616,7 +617,8 @@ class GPSurrogate:
         x_train_plot = self.x_train.detach().cpu().numpy()
         y_train_plot = self.y_train.squeeze(-1).detach().cpu().numpy()
 
-        alpha_like = float(self.model.likelihood.noise.detach().cpu().item())
+        likelihood: Any = self.model.likelihood
+        alpha_like = float(likelihood.noise.detach().cpu().item())
 
         fig = plt.figure()
         ax = fig.add_subplot(111, projection="3d")
@@ -701,7 +703,8 @@ class GPSurrogate:
 
         x_train_plot = self.x_train.detach().cpu().numpy()
 
-        alpha_like = float(self.model.likelihood.noise.detach().cpu().item())
+        likelihood: Any = self.model.likelihood
+        alpha_like = float(likelihood.noise.detach().cpu().item())
 
         fig, ax = plt.subplots(figsize=(8, 6))
         ax.grid(False)
@@ -759,21 +762,24 @@ class GPSurrogate:
             "isotropic": self.isotropic,
         }
 
+        covar_module: Any = self.model.covar_module
+        likelihood: Any = self.model.likelihood
+
         with torch.no_grad():
-            base_kernel = self.model.covar_module.base_kernel
+            base_kernel: Any = covar_module.base_kernel
             params["lengthscale"] = (
                 base_kernel.lengthscale.detach().cpu().numpy().reshape(-1).tolist()
                 if hasattr(base_kernel, "lengthscale")
                 else None
             )
             params["outputscale"] = (
-                float(self.model.covar_module.outputscale.detach().cpu().item())
-                if hasattr(self.model.covar_module, "outputscale")
+                float(covar_module.outputscale.detach().cpu().item())
+                if hasattr(covar_module, "outputscale")
                 else None
             )
             params["noise"] = (
-                float(self.model.likelihood.noise.detach().cpu().item())
-                if hasattr(self.model.likelihood, "noise")
+                float(likelihood.noise.detach().cpu().item())
+                if hasattr(likelihood, "noise")
                 else None
             )
 
