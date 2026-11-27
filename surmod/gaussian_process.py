@@ -411,10 +411,9 @@ class GPSurrogate:
         self.model.eval()
 
         with torch.no_grad():
-            posterior: Any = self.model.posterior(x_tensor)
-            if include_nugget:
-                mvn = posterior.mvn
-                posterior = self.model.likelihood(mvn)
+            # observation_noise lets BoTorch add the likelihood noise and undo
+            # any output standardization, so the noise is in the original units.
+            posterior = self.model.posterior(x_tensor, observation_noise=include_nugget)
             mean = posterior.mean.squeeze(-1).cpu().numpy()
             std = posterior.variance.clamp_min(0.0).sqrt().squeeze(-1).cpu().numpy()
 
