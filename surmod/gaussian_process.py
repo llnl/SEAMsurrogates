@@ -597,19 +597,18 @@ class GPSurrogate:
         if self.x_train.shape[1] != 2:
             raise ValueError("plot_predictive_mean only supports 2D inputs.")
 
-        test_function_name = test_function
-        test_function = test_functions.load_test_function(test_function)
-        bounds_low = [b[0] for b in test_function._bounds]
-        bounds_high = [b[1] for b in test_function._bounds]
+        synthetic_function = test_functions.load_test_function(test_function)
+        bounds_low = [b[0] for b in synthetic_function._bounds]
+        bounds_high = [b[1] for b in synthetic_function._bounds]
 
         x1 = np.linspace(bounds_low[0], bounds_high[0], 100)
         x2 = np.linspace(bounds_low[1], bounds_high[1], 100)
         x1_grid, x2_grid = np.meshgrid(x1, x2)
         x_grid = np.vstack([x1_grid.ravel(), x2_grid.ravel()]).T
 
-        y_grid = np.array([test_function(torch.tensor(x)) for x in x_grid]).reshape(
-            x1_grid.shape
-        )
+        y_grid = np.array(
+            [synthetic_function(torch.tensor(x)) for x in x_grid]
+        ).reshape(x1_grid.shape)
 
         mu, _ = self.predict(x_grid)
         mu = mu.reshape(x1_grid.shape)
@@ -659,7 +658,7 @@ class GPSurrogate:
         ax.legend()
 
         timestamp = datetime.now().strftime("%m%d_%H%M%S")
-        path_to_plot = plots_dir / f"{test_function_name}_gp_mean_{timestamp}.png"
+        path_to_plot = plots_dir / f"{test_function}_gp_mean_{timestamp}.png"
         fig = plt.gcf()
         plt.tight_layout()
         save_figure(fig, path_to_plot)
@@ -688,10 +687,9 @@ class GPSurrogate:
         if self.x_train.shape[1] != 2:
             raise ValueError("plot_predictive_std_dev only supports 2D inputs.")
 
-        test_function_name = test_function
-        test_function = test_functions.load_test_function(test_function)
-        bounds_low = [b[0] for b in test_function._bounds]
-        bounds_high = [b[1] for b in test_function._bounds]
+        synthetic_function = test_functions.load_test_function(test_function)
+        bounds_low = [b[0] for b in synthetic_function._bounds]
+        bounds_high = [b[1] for b in synthetic_function._bounds]
 
         x1 = np.linspace(bounds_low[0], bounds_high[0], 100)
         x2 = np.linspace(bounds_low[1], bounds_high[1], 100)
@@ -745,7 +743,7 @@ class GPSurrogate:
         fig.colorbar(c, ax=ax, label="Predictive Standard Deviation")
 
         timestamp = datetime.now().strftime("%m%d_%H%M%S")
-        path_to_plot = plots_dir / f"{test_function_name}_gp_std_dev_{timestamp}.png"
+        path_to_plot = plots_dir / f"{test_function}_gp_std_dev_{timestamp}.png"
         plt.tight_layout()
         save_figure(fig, path_to_plot)
 
