@@ -702,7 +702,7 @@ def plot_acquisition_comparison(
     kernel: str = "rbf",
     n_iter: int = 10,
     n_init: int = 5,
-    test_data: str = "___ data",
+    test_data: str = "objective",
     beta: float = 2.0,
     plots_dir: Path = Path("plots"),
 ) -> None:
