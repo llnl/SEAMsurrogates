@@ -707,8 +707,9 @@ def plot_acquisition_comparison(
     plots_dir: Path = Path("plots"),
 ) -> None:
     """
-    Plot and save the best observed objective value across iterations for
-    multiple Bayesian optimization acquisition strategies.
+    Plot and save best observed value per iteration for each acquisition strategy.
+
+    The figure is saved as a timestamped PNG in ``plots_dir``.
 
     Args:
         max_output_EI: Best observed values obtained using Expected Improvement.
@@ -722,12 +723,10 @@ def plot_acquisition_comparison(
         kernel: Kernel name used in the experiment. Defaults to ``"rbf"``.
         n_iter: Number of optimization iterations. Defaults to 10.
         n_init: Number of initial samples. Defaults to 5.
-        objective_data: Name of the objective function or dataset used.
+        test_data: Name of the objective function or dataset used, included in
+            the output filename.
         beta: Exploration parameter for the UCB strategy. Defaults to 2.0.
         plots_dir: Directory where plots are saved. Defaults to "plots".
-
-    Returns:
-        None. The generated plot is saved as a PNG file.
     """
     plt.figure(figsize=(10, 6))
     plt.plot(max_output_EI, marker="o", c="blue", label="EI")
