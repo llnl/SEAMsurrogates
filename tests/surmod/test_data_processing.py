@@ -1,6 +1,7 @@
 import numpy as np
 import pandas as pd
 import pytest
+from scipy.stats import qmc
 
 from surmod.data_processing import split_data
 
@@ -74,3 +75,32 @@ def test_split_data_random_split_returns_exactly_n_train_points():
 
     assert x_train.shape[0] == 70
     assert x_test.shape[0] == 30
+
+
+def test_split_data_lhd_matches_targets_evenly_across_input_scales():
+    # One input spans 1e5 times the range of the others. Matching targets in raw
+    # units would let that input dominate and leave the others poorly matched.
+    rng = np.random.default_rng(0)
+    n_rows, n_train, seed = 2000, 40, 42
+    x = rng.uniform(size=(n_rows, 3))
+    x[:, 1] *= 1e5
+    df = pd.DataFrame(np.column_stack([x, x.sum(axis=1)]), columns=list("abcy"))
+
+    x_train = split_data(df, LHD=True, n_train=n_train, seed=seed)[0]
+
+    x_min, x_range = x.min(axis=0), np.ptp(x, axis=0)
+    targets = qmc.LatinHypercube(d=3, seed=seed).random(n=n_train)
+    per_dim_error = np.abs((x_train - x_min) / x_range - targets).mean(axis=0)
+
+    # The large-range input is matched well, so the others must be as well.
+    assert per_dim_error.max() < 2 * per_dim_error.min()
+
+
+def test_split_data_lhd_handles_constant_input_column():
+    df = _make_df(100)
+    df["x1"] = 5.0
+
+    x_train, x_test, _, _ = split_data(df, LHD=True, n_train=30, seed=42)
+
+    assert x_train.shape[0] == 30
+    assert x_train.shape[0] + x_test.shape[0] == 100

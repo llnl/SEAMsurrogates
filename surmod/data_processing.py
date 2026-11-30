@@ -114,17 +114,18 @@ def split_data(
             "Using n_train closest points to Latin Hypercube Design for "
             "training points.\n"
         )
-        # Latin Hypercube Sampling for n_train points in k dimensions
+        # Latin Hypercube Sampling for n_train points in k dimensions, in [0, 1]^k
         LHD_gen = qmc.LatinHypercube(d=k, seed=seed)  # type: ignore
         x_lhd = LHD_gen.random(n=n_train)
 
-        # Scale LHD points to the range of x
+        # Match in unit space so inputs with large ranges do not dominate the
+        # distance. Constant columns get a range of 1 to avoid dividing by zero.
         x_min = x.min(axis=0)
-        x_range = np.ptp(x, axis=0)  # ptp = peak-to-peak = max - min
-        x_lhd = x_lhd * x_range + x_min
+        x_range = np.where(np.ptp(x, axis=0) > 0, np.ptp(x, axis=0), 1.0)
+        x_unit = (x - x_min) / x_range
 
         # Build KDTree for nearest neighbor search
-        tree = cKDTree(x)
+        tree = cKDTree(x_unit)
 
         def query_unique(tree_obj, small_data):
             used_indices = set()
