@@ -351,8 +351,13 @@ class GPSurrogate:
             A scaled kernel module.
 
         Raises:
-            ValueError: If the kernel type is unsupported.
+            ValueError: If the kernel type is unsupported, or if the periodic
+                kernel is requested with ``isotropic=True``.
         """
+        if self.kernel == "periodic" and self.isotropic:
+            # GPyTorch's PeriodicKernel cannot be built without ard_num_dims.
+            raise ValueError("kernel='periodic' does not support isotropic=True.")
+
         input_dim = self.x_train.shape[1]
         ard_num_dims = None if self.isotropic else input_dim
         lengthscale_constraint = Interval(*self.lengthscale_bounds)

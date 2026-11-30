@@ -299,3 +299,32 @@ def test_valid_bounds_are_accepted(train_data, name, bounds):
     gp = GPSurrogate(x_train=x_train, y_train=y_train, **{name: bounds})
 
     assert getattr(gp, name) == bounds
+
+
+def test_periodic_kernel_with_isotropic_raises_clear_error(train_data):
+    x_train, y_train = train_data
+
+    with pytest.raises(ValueError, match="periodic.*does not support isotropic"):
+        GPSurrogate(x_train=x_train, y_train=y_train, kernel="periodic", isotropic=True)
+
+
+@pytest.mark.parametrize(
+    "kernel, isotropic",
+    [
+        ("rbf", False),
+        ("rbf", True),
+        ("matern", False),
+        ("matern", True),
+        ("periodic", False),
+    ],
+)
+def test_supported_kernel_and_isotropy_combinations_build(
+    train_data, kernel, isotropic
+):
+    x_train, y_train = train_data
+
+    gp = GPSurrogate(
+        x_train=x_train, y_train=y_train, kernel=kernel, isotropic=isotropic
+    )
+
+    assert gp.model is not None
