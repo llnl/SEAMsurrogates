@@ -195,7 +195,6 @@ def main() -> None:
             "it": 2000,
             "p": 50,
             "profile": "GEOM",
-            "Imax": 100,
             "jitter": False,
         }
     else:

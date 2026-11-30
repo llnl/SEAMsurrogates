@@ -165,7 +165,6 @@ def maximin_sa_lhd(
     it: int = 2000,
     p: float = 50,
     profile: str = "GEOM",
-    Imax: int = 100,
     jitter: bool = False,
     return_history: bool = False,
 ):
@@ -186,9 +185,7 @@ def maximin_sa_lhd(
         c: Geometric cooling factor.
         it: Number of simulated annealing iterations.
         p: Exponent used by the phi-p criterion.
-        profile: Cooling schedule, such as ``"GEOM"`` or ``"LINEAR"``.
-        Imax: Number of non-improving iterations used by the Morris-style
-            stagnation adjustment.
+        profile: Cooling schedule, either ``"GEOM"`` or ``"LINEAR"``.
         jitter: Whether to randomly jitter points within Latin hypercube
             intervals.
         return_history: If ``True``, return the optimized design and
@@ -215,8 +212,6 @@ def maximin_sa_lhd(
     crit_values = [current_phi]
     temp_values = []
     proba_values = []
-
-    no_improve = 0
 
     # With fewer than two points there is nothing to swap, so skip the annealing.
     n_iterations = it if n_samples >= 2 else 0
@@ -255,28 +250,8 @@ def maximin_sa_lhd(
             if cand_phi < best_phi:
                 best_phi = cand_phi
                 best_perm = cand_perm.copy()
-                no_improve = 0
-            else:
-                no_improve += 1
-        else:
-            no_improve += 1
 
         crit_values.append(current_phi)
-
-        # crude Morris-style stagnation nudge
-        if profile.upper() == "GEOM_MORRIS" and no_improve >= Imax:
-            no_improve = 0
-            col = rng.integers(dim)
-            idx = rng.choice(n_samples, size=min(4, n_samples), replace=False)
-            shuffled = cand_perm[idx, col].copy()
-            rng.shuffle(shuffled)
-            perm[idx, col] = shuffled
-            x_unit = _perm_to_unit_lhd(perm, jitter=jitter, rng=rng)
-            current_phi = phi_p_criterion(x_unit, p=p)
-
-            if current_phi < best_phi:
-                best_phi = current_phi
-                best_perm = perm.copy()
 
     best_unit = _perm_to_unit_lhd(best_perm, jitter=jitter, rng=rng)
     best_design = _scale_to_bounds(best_unit, bounds_low, bounds_high)
@@ -297,7 +272,6 @@ def maximin_sa_lhd(
         "it": it,
         "p": p,
         "profile": profile,
-        "Imax": Imax,
         "critValues": np.asarray(crit_values, dtype=float),
         "tempValues": np.asarray(temp_values, dtype=float),
         "probaValues": np.asarray(proba_values, dtype=float),
