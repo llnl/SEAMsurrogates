@@ -15,6 +15,7 @@ def test_generate_initial_design_returns_requested_shape(method, n_samples):
         bounds_low, bounds_high, n_samples, seed=42, method=method
     )
 
+    assert isinstance(design, np.ndarray)
     assert design.shape == (n_samples, 2)
     assert np.all(design >= bounds_low)
     assert np.all(design <= bounds_high)
@@ -33,6 +34,7 @@ def test_maximin_sa_lhd_is_a_latin_hypercube():
 
     design = maximin_sa_lhd([0, 0, 0], [1, 1, 1], n_samples, seed=1)
 
+    assert isinstance(design, np.ndarray)
     # Each column puts exactly one point in each of the n_samples equal strata.
     strata = np.floor(design * n_samples).astype(int)
     for column in strata.T:
@@ -44,5 +46,7 @@ def test_maximin_sa_lhd_history_has_every_key_for_small_designs(n_samples):
     full = maximin_sa_lhd([0, 0], [1, 1], 10, seed=1, return_history=True)
     small = maximin_sa_lhd([0, 0], [1, 1], n_samples, seed=1, return_history=True)
 
+    assert isinstance(full, dict)
+    assert isinstance(small, dict)
     assert set(small) == set(full)
     assert small["design"].shape == (n_samples, 2)
