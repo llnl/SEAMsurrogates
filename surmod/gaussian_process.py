@@ -55,6 +55,38 @@ def nugget_to_bounds(nugget: float) -> tuple[float, float]:
     return (low, high)
 
 
+def _sample_log_uniform(constraint, default_range: tuple[float, float]) -> float:
+    """
+    Draw a random starting value log-uniformly within a parameter constraint.
+
+    The draw uses the overlap of the constraint's bounds and ``default_range``,
+    so constraints that contain the default range behave as they always did. If
+    there is no overlap, for example when the user supplies narrow or shifted
+    bounds, the constraint's own bounds are used so the value is always valid.
+
+    Args:
+        constraint: GPyTorch interval constraint with ``lower_bound`` and
+            ``upper_bound``.
+        default_range: Preferred ``(low, high)`` range for starting values.
+
+    Returns:
+        A starting value inside the constraint's bounds.
+    """
+    low = float(constraint.lower_bound.item())
+    high = float(constraint.upper_bound.item())
+
+    start_low = max(low, default_range[0])
+    start_high = min(high, default_range[1])
+
+    if start_high <= start_low:
+        start_low, start_high = max(low, 1e-16), high
+
+    if start_high <= start_low or not np.isfinite(start_high):
+        return start_low
+
+    return float(10 ** np.random.uniform(np.log10(start_low), np.log10(start_high)))
+
+
 def fit_gpytorch_mll_multistart(
     build_model_and_mll,
     n_restarts: int = 10,
@@ -95,26 +127,22 @@ def fit_gpytorch_mll_multistart(
 
         with torch.no_grad():
             if hasattr(model.covar_module.base_kernel, "lengthscale"):
-                model.covar_module.base_kernel.lengthscale = 10 ** np.random.uniform(
-                    -2, 1
+                base_kernel: Any = model.covar_module.base_kernel
+                model.covar_module.base_kernel.lengthscale = _sample_log_uniform(
+                    base_kernel.raw_lengthscale_constraint, (1e-2, 10.0)
                 )
 
             if hasattr(model.covar_module, "outputscale"):
-                model.covar_module.outputscale = 10 ** np.random.uniform(-1, 1)
+                covar_module: Any = model.covar_module
+                model.covar_module.outputscale = _sample_log_uniform(
+                    covar_module.raw_outputscale_constraint, (1e-1, 10.0)
+                )
 
             if hasattr(model.likelihood, "noise") and not _noise_is_fixed(model):
                 noise_constraint = model.likelihood.noise_covar.raw_noise_constraint
-                low = float(noise_constraint.lower_bound.item())
-                high = float(noise_constraint.upper_bound.item())
-
-                # sample log-uniformly within the active constraint bounds
-                low = max(low, 1e-16)
-                if high <= low:
-                    noise_value = low
-                else:
-                    noise_value = 10 ** np.random.uniform(np.log10(low), np.log10(high))
-
-                model.likelihood.noise = noise_value
+                model.likelihood.noise = _sample_log_uniform(
+                    noise_constraint, (1e-16, float("inf"))
+                )
 
         abnormal = False
         fit_failed = False

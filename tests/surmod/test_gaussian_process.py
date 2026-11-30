@@ -213,3 +213,52 @@ def test_fit_runs_on_small_dataset(train_data, test_data):
     mean, std = gp.predict()
     assert mean.shape == (4,)
     assert std.shape == (4,)
+
+
+@pytest.mark.parametrize(
+    "bounds_kwargs",
+    [
+        {"lengthscale_bounds": (0.5, 2.0)},
+        {"lengthscale_bounds": (20.0, 50.0)},
+        {"outputscale_bounds": (20.0, 50.0)},
+        {"outputscale_bounds": (1e-6, 1e-5)},
+        {"noise_bounds": (0.2, 0.5)},
+    ],
+)
+def test_fit_works_with_bounds_outside_default_restart_range(train_data, bounds_kwargs):
+    # Random restarts used to start from a hard-coded range and crashed when the
+    # user's bounds did not contain it.
+    x_train, y_train = train_data
+
+    gp = GPSurrogate(
+        x_train=x_train,
+        y_train=y_train,
+        optimization_restarts=2,
+        seed=0,
+        **bounds_kwargs,
+    )
+    gp.fit()
+
+    params = gp.get_fitted_parameters()
+    if "lengthscale_bounds" in bounds_kwargs:
+        low, high = bounds_kwargs["lengthscale_bounds"]
+        assert all(low <= value <= high for value in params["lengthscale"])
+    if "outputscale_bounds" in bounds_kwargs:
+        low, high = bounds_kwargs["outputscale_bounds"]
+        assert low <= params["outputscale"] <= high
+    if "noise_bounds" in bounds_kwargs:
+        low, high = bounds_kwargs["noise_bounds"]
+        assert low <= params["noise"] <= high
+
+
+def test_fit_is_reproducible_for_a_given_seed(train_data):
+    x_train, y_train = train_data
+
+    def fitted_lengthscale():
+        gp = GPSurrogate(
+            x_train=x_train, y_train=y_train, optimization_restarts=2, seed=5
+        )
+        gp.fit()
+        return gp.get_fitted_parameters()["lengthscale"]
+
+    assert fitted_lengthscale() == fitted_lengthscale()
