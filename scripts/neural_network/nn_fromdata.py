@@ -75,9 +75,9 @@ def parse_arguments() -> argparse.Namespace:
     )
 
     data_options.add_argument(
-        "--LHD",
+        "--lhd",
         action="store_true",
-        help="Use an LHD design.",
+        help="Select training points closest to a Latin hypercube design instead of a random split.",
     )
 
     data_options.add_argument(
@@ -140,7 +140,7 @@ def main() -> None:
     n_train = args.n_train
     n_test = args.n_test
     seed = args.seed
-    LHD = args.LHD
+    lhd = args.lhd
     log_y = args.log_y
     epochs = args.epochs
     batch_size = args.batch_size
@@ -175,7 +175,7 @@ def main() -> None:
     )
     print("Data subset shape:", df.shape)
     x_train, x_test, y_train, y_test = data_processing.split_data(
-        df, LHD=LHD, n_train=n_train, seed=seed
+        df, LHD=lhd, n_train=n_train, seed=seed
     )
 
     # Apply log transform to outputs if requested
