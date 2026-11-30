@@ -348,7 +348,8 @@ def latin_hypercube_design(bounds_low, bounds_high, n_samples: int, seed: int):
     bounds_high = np.asarray(bounds_high, dtype=float)
     dim = len(bounds_low)
 
-    sampler = qmc.LatinHypercube(d=dim, seed=seed)
+    # SciPy's stubs only list ``rng``, but ``seed`` is still accepted.
+    sampler = qmc.LatinHypercube(d=dim, seed=seed)  # type: ignore
     x_unit = sampler.random(n=n_samples)
     return qmc.scale(x_unit, bounds_low, bounds_high)
 
