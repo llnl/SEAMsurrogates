@@ -262,3 +262,40 @@ def test_fit_is_reproducible_for_a_given_seed(train_data):
         return gp.get_fitted_parameters()["lengthscale"]
 
     assert fitted_lengthscale() == fitted_lengthscale()
+
+
+@pytest.mark.parametrize(
+    "name", ["lengthscale_bounds", "noise_bounds", "outputscale_bounds"]
+)
+@pytest.mark.parametrize(
+    "bounds", [(5.0, 1.0), (2.0, 2.0), (float("nan"), 1.0), (1.0, float("nan"))]
+)
+def test_invalid_bounds_raise_clear_error(train_data, name, bounds):
+    x_train, y_train = train_data
+
+    with pytest.raises(ValueError, match=f"{name} must satisfy low < high"):
+        GPSurrogate(x_train=x_train, y_train=y_train, **{name: bounds})
+
+
+@pytest.mark.parametrize("bounds", [(1.0,), (1.0, 2.0, 3.0), 5.0])
+def test_bounds_that_are_not_a_pair_raise_clear_error(train_data, bounds):
+    x_train, y_train = train_data
+
+    with pytest.raises(ValueError, match="lengthscale_bounds must be a"):
+        GPSurrogate(x_train=x_train, y_train=y_train, lengthscale_bounds=bounds)
+
+
+@pytest.mark.parametrize(
+    "name, bounds",
+    [
+        ("lengthscale_bounds", (0.5, 2.0)),
+        ("noise_bounds", (1e-6, 1e-2)),
+        ("outputscale_bounds", (0.1, 100.0)),
+    ],
+)
+def test_valid_bounds_are_accepted(train_data, name, bounds):
+    x_train, y_train = train_data
+
+    gp = GPSurrogate(x_train=x_train, y_train=y_train, **{name: bounds})
+
+    assert getattr(gp, name) == bounds

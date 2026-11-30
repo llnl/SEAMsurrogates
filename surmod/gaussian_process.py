@@ -55,6 +55,29 @@ def nugget_to_bounds(nugget: float) -> tuple[float, float]:
     return (low, high)
 
 
+def _validate_bounds(name: str, bounds: tuple[float, float]) -> None:
+    """
+    Check that a pair of bounds forms a proper interval.
+
+    Args:
+        name: Name of the argument, used in the error message.
+        bounds: ``(low, high)`` pair to check.
+
+    Raises:
+        ValueError: If ``bounds`` is not a pair, or if ``low < high`` does not
+            hold, which also rejects equal bounds and NaN values.
+    """
+    try:
+        low, high = bounds
+    except (TypeError, ValueError):
+        raise ValueError(
+            f"{name} must be a (low, high) pair, got {bounds!r}."
+        ) from None
+
+    if not low < high:
+        raise ValueError(f"{name} must satisfy low < high, got ({low}, {high}).")
+
+
 def _sample_log_uniform(constraint, default_range: tuple[float, float]) -> float:
     """
     Draw a random starting value log-uniformly within a parameter constraint.
@@ -240,7 +263,7 @@ class GPSurrogate:
         scale_x: Whether to normalize inputs to the unit cube.
         scale_outputs: Whether to standardize outputs.
         lengthscale_bounds: Bounds on the lengthscale parameter(s), current option is for inputs scaled to [0,1]. Defaults to [1e-2,10]
-        noise_bounds: Bounds on the nugget parameter, default is assuming output scaled to mean 0, variance 1. Defaults to [1e-16,1e-1]
+        noise_bounds: Bounds on the nugget parameter, default is assuming output scaled to mean 0, variance 1. Defaults to [1e-8,1e-1]
         seed: Random seed for reproducible hyperparameter optimization.
     """
 
@@ -283,6 +306,11 @@ class GPSurrogate:
                 optimization restarts.
             fixed_noise: Optional fixed likelihood noise value.
             seed: Random seed for reproducible hyperparameter optimization.
+
+        Raises:
+            ValueError: If ``lengthscale_bounds``, ``noise_bounds``, or
+                ``outputscale_bounds`` is not a ``(low, high)`` pair with
+                ``low < high``.
         """
         self.x_train: torch.Tensor = torch.as_tensor(x_train, dtype=torch.float64)
         self.y_train: torch.Tensor = torch.as_tensor(
@@ -306,6 +334,9 @@ class GPSurrogate:
         self.seed: int | None = seed
         self.model: SingleTaskGP | None = None
         self.mll: ExactMarginalLogLikelihood | None = None
+        _validate_bounds("lengthscale_bounds", lengthscale_bounds)
+        _validate_bounds("noise_bounds", noise_bounds)
+        _validate_bounds("outputscale_bounds", outputscale_bounds)
         self.lengthscale_bounds = lengthscale_bounds
         self.noise_bounds = noise_bounds
         self.outputscale_bounds = outputscale_bounds
