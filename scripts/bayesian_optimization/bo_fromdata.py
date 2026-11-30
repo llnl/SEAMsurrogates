@@ -207,11 +207,8 @@ def main() -> None:
         fixed_noise = float(args.fixed_nugget)
         low, high = noise_bounds
         if not (low <= fixed_noise <= high):
-            margin = max(abs(fixed_noise) * 0.1, 1e-12)
-            noise_bounds = (
-                min(low, fixed_noise - margin),
-                max(high, fixed_noise + margin),
-            )
+            # Widen multiplicatively so the lower bound stays positive.
+            noise_bounds = (min(low, 0.9 * fixed_noise), max(high, 1.1 * fixed_noise))
 
     # Note: "random" is not an acquisition function but a uniform sampling baseline
     acquisition_functions = ["EI", "PI", "UCB", "PV", "random"]

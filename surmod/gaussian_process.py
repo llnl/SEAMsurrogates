@@ -57,15 +57,18 @@ def nugget_to_bounds(nugget: float) -> tuple[float, float]:
 
 def _validate_bounds(name: str, bounds: tuple[float, float]) -> None:
     """
-    Check that a pair of bounds forms a proper interval.
+    Check that a pair of bounds is a valid interval for a positive parameter.
+
+    Lengthscales, noise variances, and output scales must all be positive, so
+    the lower bound has to be above zero.
 
     Args:
         name: Name of the argument, used in the error message.
         bounds: ``(low, high)`` pair to check.
 
     Raises:
-        ValueError: If ``bounds`` is not a pair, or if ``low < high`` does not
-            hold, which also rejects equal bounds and NaN values.
+        ValueError: If ``bounds`` is not a pair, or if ``0 < low < high`` does
+            not hold, which also rejects equal bounds and NaN values.
     """
     try:
         low, high = bounds
@@ -74,8 +77,8 @@ def _validate_bounds(name: str, bounds: tuple[float, float]) -> None:
             f"{name} must be a (low, high) pair, got {bounds!r}."
         ) from None
 
-    if not low < high:
-        raise ValueError(f"{name} must satisfy low < high, got ({low}, {high}).")
+    if not 0 < low < high:
+        raise ValueError(f"{name} must satisfy 0 < low < high, got ({low}, {high}).")
 
 
 def _sample_log_uniform(constraint, default_range: tuple[float, float]) -> float:
@@ -310,7 +313,7 @@ class GPSurrogate:
         Raises:
             ValueError: If ``lengthscale_bounds``, ``noise_bounds``, or
                 ``outputscale_bounds`` is not a ``(low, high)`` pair with
-                ``low < high``.
+                ``0 < low < high``.
         """
         self.x_train: torch.Tensor = torch.as_tensor(x_train, dtype=torch.float64)
         self.y_train: torch.Tensor = torch.as_tensor(

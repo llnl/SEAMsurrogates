@@ -268,12 +268,21 @@ def test_fit_is_reproducible_for_a_given_seed(train_data):
     "name", ["lengthscale_bounds", "noise_bounds", "outputscale_bounds"]
 )
 @pytest.mark.parametrize(
-    "bounds", [(5.0, 1.0), (2.0, 2.0), (float("nan"), 1.0), (1.0, float("nan"))]
+    "bounds",
+    [
+        (5.0, 1.0),
+        (2.0, 2.0),
+        (float("nan"), 1.0),
+        (1.0, float("nan")),
+        (0.0, 1.0),
+        (-1.0, 1.0),
+        (-5.0, -1.0),
+    ],
 )
 def test_invalid_bounds_raise_clear_error(train_data, name, bounds):
     x_train, y_train = train_data
 
-    with pytest.raises(ValueError, match=f"{name} must satisfy low < high"):
+    with pytest.raises(ValueError, match=f"{name} must satisfy 0 < low < high"):
         GPSurrogate(x_train=x_train, y_train=y_train, **{name: bounds})
 
 
