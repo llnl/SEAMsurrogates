@@ -113,9 +113,12 @@ def mindist_criterion(x: np.ndarray) -> float:
         x: Design points with shape ``(n_samples, n_dimensions)``.
 
     Returns:
-        The smallest Euclidean distance between any two distinct points.
+        The smallest Euclidean distance between any two distinct points, or
+        ``inf`` if there are fewer than two points.
     """
     dists = _pairwise_distances(x)
+    if dists.size == 0:
+        return float("inf")
     return float(np.min(dists))
 
 
@@ -215,7 +218,10 @@ def maximin_sa_lhd(
 
     no_improve = 0
 
-    for k in range(it):
+    # With fewer than two points there is nothing to swap, so skip the annealing.
+    n_iterations = it if n_samples >= 2 else 0
+
+    for k in range(n_iterations):
         temp = max(_temperature(profile, T0, c, k, it), 1e-12)
         temp_values.append(temp)
 
