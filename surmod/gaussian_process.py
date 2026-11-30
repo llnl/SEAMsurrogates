@@ -537,17 +537,44 @@ class GPSurrogate:
         Compute the maximum absolute error and the corresponding input.
 
         Args:
-            output: Predicted values.
-            target: True values.
-            inputs: Inputs corresponding to predictions.
+            output: Predicted values, with one row per input row. Shape
+                ``(n_samples,)`` or ``(n_samples, n_outputs)``.
+            target: True values, with the same number of elements as ``output``.
+            inputs: Inputs corresponding to predictions, shape
+                ``(n_samples, n_features)``.
 
         Returns:
-            Maximum absolute error and associated input row.
+            Maximum absolute error and the input row where it occurs. With
+            several outputs, the error of a row is its largest error across
+            outputs.
+
+        Raises:
+            ValueError: If ``output`` and ``target`` differ in size, or their
+                number of rows does not match ``inputs``.
         """
-        abs_errors = np.abs(output - target)
-        max_idx = np.argmax(abs_errors.flatten())
-        sample_index = max_idx % inputs.shape[0]
-        return float(abs_errors.flatten()[max_idx]), inputs[sample_index]
+        output = np.asarray(output, dtype=float)
+        target = np.asarray(target, dtype=float)
+        n_samples = inputs.shape[0]
+
+        if output.size != target.size:
+            raise ValueError(
+                f"output and target must have the same size, got {output.size} "
+                f"and {target.size}."
+            )
+        if output.size % n_samples != 0:
+            raise ValueError(
+                f"output has {output.size} values, which is not a multiple of the "
+                f"{n_samples} rows in inputs."
+            )
+
+        # One row per sample, so a column vector and a flat array line up
+        # instead of broadcasting against each other.
+        abs_errors = np.abs(
+            output.reshape(n_samples, -1) - target.reshape(n_samples, -1)
+        )
+        row_errors = abs_errors.max(axis=1)
+        sample_index = int(np.argmax(row_errors))
+        return float(row_errors[sample_index]), inputs[sample_index]
 
     def sample_posterior(
         self,

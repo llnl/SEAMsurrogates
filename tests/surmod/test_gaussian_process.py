@@ -384,3 +384,71 @@ def test_noise_bounds_are_still_checked_when_noise_is_not_fixed(train_data):
 
     with pytest.raises(ValueError, match="noise_bounds must satisfy"):
         GPSurrogate(x_train=x_train, y_train=y_train, noise_bounds=(5.0, 1.0))
+
+
+def _max_error_case(n_samples=6, worst_row=4):
+    inputs = np.arange(n_samples * 2, dtype=float).reshape(n_samples, 2)
+    target = np.zeros(n_samples)
+    output = np.zeros(n_samples)
+    output[worst_row] = 5.0
+    return inputs, output, target, worst_row
+
+
+@pytest.mark.parametrize("output_shape", ["flat", "column"])
+@pytest.mark.parametrize("target_shape", ["flat", "column"])
+def test_compute_max_error_finds_the_right_row_for_any_vector_shape(
+    output_shape, target_shape
+):
+    # A flat array and a column vector must line up row by row rather than
+    # broadcasting against each other.
+    inputs, output, target, worst_row = _max_error_case()
+    if output_shape == "column":
+        output = output.reshape(-1, 1)
+    if target_shape == "column":
+        target = target.reshape(-1, 1)
+
+    max_err, x_at_max = GPSurrogate.compute_max_error(output, target, inputs)
+
+    assert max_err == pytest.approx(5.0)
+    assert np.array_equal(x_at_max, inputs[worst_row])
+
+
+@pytest.mark.parametrize("worst_row, worst_col", [(1, 0), (4, 2), (5, 1)])
+def test_compute_max_error_with_several_outputs_returns_the_input_row(
+    worst_row, worst_col
+):
+    n_samples, n_outputs = 6, 3
+    inputs = np.arange(n_samples * 2, dtype=float).reshape(n_samples, 2)
+    target = np.zeros((n_samples, n_outputs))
+    output = np.zeros((n_samples, n_outputs))
+    output[worst_row, worst_col] = 7.0
+
+    max_err, x_at_max = GPSurrogate.compute_max_error(output, target, inputs)
+
+    assert max_err == pytest.approx(7.0)
+    assert np.array_equal(x_at_max, inputs[worst_row])
+
+
+def test_compute_max_error_uses_absolute_error():
+    inputs = np.array([[1.0], [2.0], [3.0]])
+    output = np.array([0.0, -9.0, 1.0])
+    target = np.zeros(3)
+
+    max_err, x_at_max = GPSurrogate.compute_max_error(output, target, inputs)
+
+    assert max_err == pytest.approx(9.0)
+    assert np.array_equal(x_at_max, np.array([2.0]))
+
+
+def test_compute_max_error_rejects_output_and_target_of_different_size():
+    inputs = np.zeros((4, 2))
+
+    with pytest.raises(ValueError, match="same size"):
+        GPSurrogate.compute_max_error(np.zeros(4), np.zeros(5), inputs)
+
+
+def test_compute_max_error_rejects_row_count_that_does_not_match_inputs():
+    inputs = np.zeros((4, 2))
+
+    with pytest.raises(ValueError, match="not a multiple"):
+        GPSurrogate.compute_max_error(np.zeros(6), np.zeros(6), inputs)
