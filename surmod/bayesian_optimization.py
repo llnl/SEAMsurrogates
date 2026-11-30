@@ -97,7 +97,7 @@ def get_synth_global_optima(
         "parabola": ([[0, 0]], 0.0),
         "six_hump_camel": (
             [[0.0898, -0.7126], [-0.0898, 0.7126]],
-            -1.0316,
+            1.0316,
         ),
     }
 
