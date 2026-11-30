@@ -41,6 +41,7 @@ def _perm_to_unit_lhd(
     perm: np.ndarray,
     jitter: bool = False,
     rng: np.random.Generator | None = None,
+    offsets: np.ndarray | None = None,
 ) -> np.ndarray:
     """
     Convert a Latin hypercube permutation matrix to unit-hypercube samples.
@@ -49,18 +50,24 @@ def _perm_to_unit_lhd(
         perm: Permutation matrix of shape ``(n_samples, dim)``.
         jitter: Whether to randomly jitter points within each Latin
             hypercube interval. If ``False``, interval midpoints are used.
+            Ignored when ``offsets`` is given.
         rng: Optional random number generator used when jittering. If omitted,
-            a default generator is created.
+            a default generator is created. Ignored when ``offsets`` is given.
+        offsets: Optional positions within each interval, in ``[0, 1]``, with
+            the same shape as ``perm``. Passing the same offsets for different
+            permutations makes the result depend only on the permutation.
 
     Returns:
         An array of shape ``(n_samples, dim)`` containing samples in the
         unit hypercube.
     """
     n_samples, dim = perm.shape
-    if rng is None:
-        rng = np.random.default_rng()
 
-    if jitter:
+    if offsets is not None:
+        u = offsets
+    elif jitter:
+        if rng is None:
+            rng = np.random.default_rng()
         u = rng.uniform(size=(n_samples, dim))
     else:
         u = np.full((n_samples, dim), 0.5)
@@ -203,7 +210,17 @@ def maximin_sa_lhd(
     dim = len(bounds_low)
 
     perm = _lhd_permutation_matrix(n_samples, dim, rng)
-    x_unit = _perm_to_unit_lhd(perm, jitter=jitter, rng=rng)
+
+    # Draw the position of each point within its interval once. Every candidate
+    # then uses the same offsets, so a design's score depends only on its
+    # permutation and the design that is returned is the one that was scored.
+    if jitter:
+        offsets = rng.uniform(size=(n_samples, dim))
+    else:
+        offsets = np.full((n_samples, dim), 0.5)
+
+    x_unit = _perm_to_unit_lhd(perm, offsets=offsets)
+    initial_unit = x_unit.copy()
     current_phi = phi_p_criterion(x_unit, p=p)
 
     best_perm = perm.copy()
@@ -226,7 +243,7 @@ def maximin_sa_lhd(
         i, j = rng.choice(n_samples, size=2, replace=False)
         cand_perm[i, col], cand_perm[j, col] = cand_perm[j, col], cand_perm[i, col]
 
-        cand_unit = _perm_to_unit_lhd(cand_perm, jitter=jitter, rng=rng)
+        cand_unit = _perm_to_unit_lhd(cand_perm, offsets=offsets)
         cand_phi = phi_p_criterion(cand_unit, p=p)
 
         delta = cand_phi - current_phi
@@ -253,20 +270,12 @@ def maximin_sa_lhd(
 
         crit_values.append(current_phi)
 
-    best_unit = _perm_to_unit_lhd(best_perm, jitter=jitter, rng=rng)
+    best_unit = _perm_to_unit_lhd(best_perm, offsets=offsets)
     best_design = _scale_to_bounds(best_unit, bounds_low, bounds_high)
 
     result = {
         "design": best_design,
-        "InitialDesign": _scale_to_bounds(
-            _perm_to_unit_lhd(
-                _lhd_permutation_matrix(n_samples, dim, np.random.default_rng(seed)),
-                jitter=jitter,
-                rng=np.random.default_rng(seed),
-            ),
-            bounds_low,
-            bounds_high,
-        ),
+        "InitialDesign": _scale_to_bounds(initial_unit, bounds_low, bounds_high),
         "T0": T0,
         "c": c,
         "it": it,

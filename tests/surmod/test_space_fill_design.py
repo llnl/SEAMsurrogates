@@ -1,7 +1,11 @@
 import numpy as np
 import pytest
 
-from surmod.space_fill_design import generate_initial_design, maximin_sa_lhd
+from surmod.space_fill_design import (
+    generate_initial_design,
+    maximin_sa_lhd,
+    phi_p_criterion,
+)
 
 METHODS = ["random", "lhd", "maximin_lhd"]
 
@@ -50,3 +54,40 @@ def test_maximin_sa_lhd_history_has_every_key_for_small_designs(n_samples):
     assert isinstance(small, dict)
     assert set(small) == set(full)
     assert small["design"].shape == (n_samples, 2)
+
+
+@pytest.mark.parametrize("jitter", [False, True])
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_maximin_sa_lhd_reports_the_score_of_the_design_it_returns(jitter, seed):
+    # With jitter, the points used to score a design must be the ones returned.
+    result = maximin_sa_lhd(
+        [0, 0], [1, 1], 15, seed=seed, jitter=jitter, it=300, return_history=True
+    )
+
+    assert isinstance(result, dict)
+    assert phi_p_criterion(result["design"]) == pytest.approx(result["phiP_best"])
+    assert phi_p_criterion(result["InitialDesign"]) == pytest.approx(
+        result["critValues"][0]
+    )
+
+
+def test_maximin_sa_lhd_with_jitter_stays_a_latin_hypercube():
+    n_samples = 12
+
+    design = maximin_sa_lhd(
+        [0, 0, 0], [1, 1, 1], n_samples, seed=4, jitter=True, it=200
+    )
+
+    assert isinstance(design, np.ndarray)
+    strata = np.floor(design * n_samples).astype(int)
+    for column in strata.T:
+        assert sorted(column) == list(range(n_samples))
+
+
+def test_maximin_sa_lhd_does_not_make_the_design_worse():
+    result = maximin_sa_lhd(
+        [0, 0, 0], [1, 1, 1], 20, seed=3, jitter=True, it=500, return_history=True
+    )
+
+    assert isinstance(result, dict)
+    assert result["phiP_best"] <= result["critValues"][0]
