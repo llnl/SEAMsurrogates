@@ -337,3 +337,50 @@ def test_supported_kernel_and_isotropy_combinations_build(
     )
 
     assert gp.model is not None
+
+
+@pytest.mark.parametrize("fixed_noise", [1e-14, 1e-10, 1e-3, 0.5])
+def test_fixed_noise_is_used_whatever_the_noise_bounds(train_data, fixed_noise):
+    # The noise is not optimized when fixed, so it need not lie inside the
+    # default noise bounds of (1e-8, 1e-1).
+    x_train, y_train = train_data
+
+    gp = GPSurrogate(
+        x_train=x_train,
+        y_train=y_train,
+        fixed_noise=fixed_noise,
+        optimization_restarts=2,
+        seed=0,
+    )
+    gp.fit()
+
+    assert gp.get_fitted_parameters()["noise"] == pytest.approx(fixed_noise, rel=1e-6)
+
+
+def test_fixed_noise_ignores_noise_bounds(train_data):
+    x_train, y_train = train_data
+
+    # Reversed bounds would normally be rejected.
+    gp = GPSurrogate(
+        x_train=x_train,
+        y_train=y_train,
+        fixed_noise=0.05,
+        noise_bounds=(5.0, 1.0),
+    )
+
+    assert gp.fixed_noise == 0.05
+
+
+@pytest.mark.parametrize("fixed_noise", [0.0, -1e-3, float("nan")])
+def test_non_positive_fixed_noise_raises_clear_error(train_data, fixed_noise):
+    x_train, y_train = train_data
+
+    with pytest.raises(ValueError, match="fixed_noise must be positive"):
+        GPSurrogate(x_train=x_train, y_train=y_train, fixed_noise=fixed_noise)
+
+
+def test_noise_bounds_are_still_checked_when_noise_is_not_fixed(train_data):
+    x_train, y_train = train_data
+
+    with pytest.raises(ValueError, match="noise_bounds must satisfy"):
+        GPSurrogate(x_train=x_train, y_train=y_train, noise_bounds=(5.0, 1.0))

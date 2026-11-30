@@ -201,14 +201,7 @@ def main() -> None:
         init_design_kwargs = {}
 
     noise_bounds = tuple(args.noise_bounds)
-    fixed_noise = None
-
-    if args.fixed_nugget is not None:
-        fixed_noise = float(args.fixed_nugget)
-        low, high = noise_bounds
-        if not (low <= fixed_noise <= high):
-            # Widen multiplicatively so the lower bound stays positive.
-            noise_bounds = (min(low, 0.9 * fixed_noise), max(high, 1.1 * fixed_noise))
+    fixed_noise = None if args.fixed_nugget is None else float(args.fixed_nugget)
 
     # Note: "random" is not an acquisition function but a uniform sampling baseline
     acquisition_functions = ["EI", "PI", "UCB", "PV", "random"]

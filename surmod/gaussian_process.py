@@ -16,7 +16,7 @@ from botorch.fit import fit_gpytorch_mll
 from botorch.models import SingleTaskGP
 from botorch.models.transforms.input import Normalize
 from botorch.models.transforms.outcome import Standardize
-from gpytorch.constraints import Interval
+from gpytorch.constraints import Interval, Positive
 from gpytorch.kernels import MaternKernel, PeriodicKernel, RBFKernel, ScaleKernel
 from gpytorch.mlls import ExactMarginalLogLikelihood
 from numpy.typing import NDArray
@@ -307,13 +307,16 @@ class GPSurrogate:
                 defaults assume outputs scaled to mean 0 and variance 1.
             optimization_restarts: Number of random hyperparameter
                 optimization restarts.
-            fixed_noise: Optional fixed likelihood noise value.
+            fixed_noise: Optional fixed likelihood noise value. When given,
+                the noise is not optimized and ``noise_bounds`` is ignored.
             seed: Random seed for reproducible hyperparameter optimization.
 
         Raises:
             ValueError: If ``lengthscale_bounds``, ``noise_bounds``, or
                 ``outputscale_bounds`` is not a ``(low, high)`` pair with
-                ``0 < low < high``.
+                ``0 < low < high``, or if ``fixed_noise`` is not positive.
+                ``noise_bounds`` is only checked when ``fixed_noise`` is not
+                given.
         """
         self.x_train: torch.Tensor = torch.as_tensor(x_train, dtype=torch.float64)
         self.y_train: torch.Tensor = torch.as_tensor(
@@ -338,7 +341,10 @@ class GPSurrogate:
         self.model: SingleTaskGP | None = None
         self.mll: ExactMarginalLogLikelihood | None = None
         _validate_bounds("lengthscale_bounds", lengthscale_bounds)
-        _validate_bounds("noise_bounds", noise_bounds)
+        if fixed_noise is None:
+            _validate_bounds("noise_bounds", noise_bounds)
+        elif not fixed_noise > 0:
+            raise ValueError(f"fixed_noise must be positive, got {fixed_noise}.")
         _validate_bounds("outputscale_bounds", outputscale_bounds)
         self.lengthscale_bounds = lengthscale_bounds
         self.noise_bounds = noise_bounds
@@ -413,10 +419,13 @@ class GPSurrogate:
             outcome_transform=outcome_transform,
         )
         likelihood: Any = self.model.likelihood
-        likelihood.noise_covar.register_constraint(
-            "raw_noise",
-            Interval(*self.noise_bounds),
-        )
+        if self.fixed_noise is None:
+            noise_constraint = Interval(*self.noise_bounds)
+        else:
+            # The noise is not optimized, so noise_bounds do not apply.
+            noise_constraint = Positive()
+        likelihood.noise_covar.register_constraint("raw_noise", noise_constraint)
+
         if self.fixed_noise is not None:
             with torch.no_grad():
                 likelihood.noise = float(self.fixed_noise)
