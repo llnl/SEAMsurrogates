@@ -1,0 +1,76 @@
+import numpy as np
+import pandas as pd
+import pytest
+
+from surmod.data_processing import split_data
+
+
+def _make_df(n_rows: int, n_features: int = 3, seed: int = 0) -> pd.DataFrame:
+    """Build a dataset whose last column is the output."""
+    rng = np.random.default_rng(seed)
+    x = rng.uniform(size=(n_rows, n_features))
+    y = x.sum(axis=1)
+    columns = [f"x{i}" for i in range(n_features)] + ["y"]
+    return pd.DataFrame(np.column_stack([x, y]), columns=columns)
+
+
+@pytest.mark.parametrize(
+    "n_rows, n_train",
+    [
+        (200, 20),  # typical: few training points relative to the dataset
+        (100, 90),  # large fraction of the dataset
+        (100, 99),  # nearly all rows
+        (60, 60),  # every row used for training
+    ],
+)
+def test_split_data_lhd_returns_exactly_n_train_unique_points(n_rows, n_train):
+    df = _make_df(n_rows)
+
+    x_train, x_test, y_train, y_test = split_data(
+        df, LHD=True, n_train=n_train, seed=42
+    )
+
+    assert x_train.shape[0] == n_train
+    assert y_train.shape[0] == n_train
+    assert np.unique(x_train, axis=0).shape[0] == n_train
+
+    # The train and test sets partition the dataset with no overlap or loss.
+    assert x_train.shape[0] + x_test.shape[0] == n_rows
+    assert y_test.shape[0] == x_test.shape[0]
+    all_rows = np.vstack([x_train, x_test])
+    assert np.unique(all_rows, axis=0).shape[0] == n_rows
+
+
+def test_split_data_lhd_keeps_inputs_paired_with_outputs():
+    df = _make_df(100)
+
+    x_train, x_test, y_train, y_test = split_data(df, LHD=True, n_train=80, seed=1)
+
+    # y was built as the row sum of x, so any mismatched pairing would show up.
+    np.testing.assert_allclose(y_train, x_train.sum(axis=1))
+    np.testing.assert_allclose(y_test, x_test.sum(axis=1))
+
+
+def test_split_data_lhd_is_reproducible_for_a_given_seed():
+    df = _make_df(150)
+
+    first = split_data(df, LHD=True, n_train=30, seed=7)[0]
+    second = split_data(df, LHD=True, n_train=30, seed=7)[0]
+
+    np.testing.assert_array_equal(first, second)
+
+
+def test_split_data_rejects_n_train_larger_than_dataset():
+    df = _make_df(20)
+
+    with pytest.raises(ValueError, match="n_train cannot be greater"):
+        split_data(df, LHD=True, n_train=21, seed=42)
+
+
+def test_split_data_random_split_returns_exactly_n_train_points():
+    df = _make_df(100)
+
+    x_train, x_test, _, _ = split_data(df, LHD=False, n_train=70, seed=42)
+
+    assert x_train.shape[0] == 70
+    assert x_test.shape[0] == 30
