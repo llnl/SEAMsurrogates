@@ -132,8 +132,10 @@ def split_data(
             unique_distances = []
 
             for point in small_data:
-                distances, indices = tree_obj.query(point, k=50)
-                for dist, idx in zip(distances, indices):
+                # Only len(used_indices) points are taken, so at least one of
+                # the len(used_indices) + 1 nearest neighbors is still free.
+                distances, indices = tree_obj.query(point, k=len(used_indices) + 1)
+                for dist, idx in zip(np.atleast_1d(distances), np.atleast_1d(indices)):
                     if idx not in used_indices:
                         used_indices.add(idx)
                         unique_indices.append(idx)
