@@ -259,6 +259,7 @@ class BaseBayesianOptimizer:
             outputscale_bounds=self.outputscale_bounds,
             optimization_restarts=self.optimization_restarts,
             fixed_noise=self.fixed_noise,
+            seed=self.seed,
         )
         self.gp_model.fit()
         return self.gp_model
