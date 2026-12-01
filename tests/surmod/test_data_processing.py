@@ -89,7 +89,7 @@ def test_split_data_lhd_matches_targets_evenly_across_input_scales():
     x_train = split_data(df, LHD=True, n_train=n_train, seed=seed)[0]
 
     x_min, x_range = x.min(axis=0), np.ptp(x, axis=0)
-    targets = qmc.LatinHypercube(d=3, seed=seed).random(n=n_train)
+    targets = qmc.LatinHypercube(d=3, seed=seed).random(n=n_train)  # type: ignore
     per_dim_error = np.abs((x_train - x_min) / x_range - targets).mean(axis=0)
 
     # The large-range input is matched well, so the others must be as well.
@@ -139,3 +139,22 @@ def test_split_data_random_split_still_leaves_a_test_set_below_the_total():
 
     assert x_train.shape[0] == 29
     assert x_test.shape[0] == 1
+
+
+@pytest.mark.parametrize("lhd", [False, True])
+@pytest.mark.parametrize("n_train", [0, -5])
+def test_split_data_rejects_n_train_below_one(lhd, n_train):
+    df = _make_df(20)
+
+    with pytest.raises(ValueError, match="n_train must be at least 1"):
+        split_data(df, LHD=lhd, n_train=n_train, seed=42)
+
+
+@pytest.mark.parametrize("lhd", [False, True])
+def test_split_data_accepts_a_single_training_point(lhd):
+    df = _make_df(20)
+
+    x_train, x_test, _, _ = split_data(df, LHD=lhd, n_train=1, seed=42)
+
+    assert x_train.shape[0] == 1
+    assert x_test.shape[0] == 19

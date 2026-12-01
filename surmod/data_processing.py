@@ -96,13 +96,17 @@ def split_data(
         y_test: Testing labels array (1D).
 
     Raises:
-        ValueError: If n_train is greater than the total number of samples in df.
+        ValueError: If n_train is less than 1 or greater than the total number
+            of samples in df.
     """
     # Split the data into features (x) and labels (y)
     data = df.to_numpy()
     x = data[:, :-1]
     y = data[:, -1]
     n_total, k = x.shape
+
+    if n_train < 1:
+        raise ValueError(f"n_train must be at least 1, got {n_train}.")
 
     # Ensure n_train is not greater than total_samples
     if n_train > n_total:
