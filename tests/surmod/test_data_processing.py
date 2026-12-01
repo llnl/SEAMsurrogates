@@ -104,3 +104,38 @@ def test_split_data_lhd_handles_constant_input_column():
 
     assert x_train.shape[0] == 30
     assert x_train.shape[0] + x_test.shape[0] == 100
+
+
+@pytest.mark.parametrize("lhd", [False, True])
+def test_split_data_allows_using_every_row_for_training(lhd):
+    df = _make_df(30)
+
+    x_train, x_test, y_train, y_test = split_data(df, LHD=lhd, n_train=30, seed=3)
+
+    assert x_train.shape == (30, 3)
+    assert y_train.shape == (30,)
+    assert x_test.shape == (0, 3)
+    assert y_test.shape == (0,)
+    # Every row is used exactly once, and each input is still paired with its output.
+    assert np.unique(x_train, axis=0).shape[0] == 30
+    np.testing.assert_allclose(y_train, x_train.sum(axis=1))
+
+
+def test_split_data_random_full_split_is_reproducible_for_a_given_seed():
+    df = _make_df(30)
+
+    first = split_data(df, LHD=False, n_train=30, seed=5)[0]
+    second = split_data(df, LHD=False, n_train=30, seed=5)[0]
+    other = split_data(df, LHD=False, n_train=30, seed=6)[0]
+
+    np.testing.assert_array_equal(first, second)
+    assert not np.array_equal(first, other)
+
+
+def test_split_data_random_split_still_leaves_a_test_set_below_the_total():
+    df = _make_df(30)
+
+    x_train, x_test, _, _ = split_data(df, LHD=False, n_train=29, seed=1)
+
+    assert x_train.shape[0] == 29
+    assert x_test.shape[0] == 1

@@ -85,7 +85,8 @@ def split_data(
         df: Input DataFrame where the last column is the output.
         LHD: If True, use Latin Hypercube Design for selecting training
             samples; if False, use random split.
-        n_train: Number of training samples to select.
+        n_train: Number of training samples to select. If it equals the number
+            of rows, every row is used for training and the test set is empty.
         seed: Random seed for reproducibility.
 
     Returns:
@@ -153,6 +154,12 @@ def split_data(
         mask[index] = False
         x_test = x[mask]
         y_test = y[mask].reshape(-1)
+    elif n_train == n_total:
+        # train_test_split rejects an empty test set, so shuffle the rows and use
+        # all of them for training, as the LHD branch does.
+        order = np.random.default_rng(seed).permutation(n_total)
+        x_train, y_train = x[order], y[order].reshape(-1)
+        x_test, y_test = x[:0], y[:0].reshape(-1)
     else:
         # Standard random split with exact n_train samples
         x_train, x_test, y_train, y_test = train_test_split(
