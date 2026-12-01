@@ -307,11 +307,13 @@ class BaseBayesianOptimizer:
     def _score_candidates_discrete(
         self,
         x_candidates: np.ndarray,
+        rng: np.random.RandomState | None = None,
     ) -> np.ndarray:
         """Score candidate points using the configured acquisition strategy."""
         if self.acquisition.lower() == "random":
             # Random baseline: uniform scores (does not use surrogate model)
-            return self._rng.uniform(size=x_candidates.shape[0])
+            rng = self._rng if rng is None else rng
+            return rng.uniform(size=x_candidates.shape[0])
 
         acq_func = self._build_analytic_acquisition()
         x_tensor = torch.as_tensor(x_candidates, dtype=torch.float64).unsqueeze(1)
@@ -338,8 +340,15 @@ class BaseBayesianOptimizer:
         exponentiated here. Other acquisition functions are returned unchanged.
         Candidate selection should use ``score_candidates``, since the
         exponential does not change the argmax.
+
+        This is for plotting and logging, so it never advances the optimizer's
+        own random number generator: asking for it cannot change which points
+        are acquired. For the random baseline the scores come from a separate
+        generator seeded from the optimizer's seed.
         """
-        values = self.score_candidates(x_candidates)
+        values = self._score_candidates_discrete(
+            x_candidates, rng=np.random.RandomState(self.seed)
+        )
         if self.acquisition.upper() == "EI":
             values = np.exp(values)
         return values

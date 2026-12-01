@@ -46,3 +46,55 @@ def test_random_acquisition_is_reproducible_for_a_given_seed():
     second = _acquired_points("random", global_seed=2)
 
     np.testing.assert_array_equal(first, second)
+
+
+def _step_points(acquisition, diagnostics, n_steps=4):
+    x_init, y_init = _initial_data(n_init=6)
+    optimizer = bo.SyntheticBayesianOptimizer(
+        test_function="branin",
+        x_init=x_init,
+        y_init=y_init,
+        acquisition_function=acquisition,
+        n_acquire=n_steps,
+        optimization_restarts=2,
+        seed=42,
+    )
+    grid = np.stack(
+        np.meshgrid(np.linspace(-5, 10, 7), np.linspace(0, 15, 7)), axis=-1
+    ).reshape(-1, 2)
+    return np.array(
+        [
+            optimizer.step(
+                x_grid=grid, grid_shape=(7, 7), return_diagnostics=diagnostics
+            )["x_next"]
+            for _ in range(n_steps)
+        ]
+    )
+
+
+@pytest.mark.parametrize("acquisition", ["random", "EI"])
+def test_requesting_diagnostics_does_not_change_the_acquired_points(acquisition):
+    # Plots and logging must not alter the optimization path.
+    without = _step_points(acquisition, diagnostics=False)
+    with_diagnostics = _step_points(acquisition, diagnostics=True)
+
+    np.testing.assert_array_equal(without, with_diagnostics)
+
+
+def test_acquisition_surface_is_repeatable_and_leaves_the_optimizer_rng_alone():
+    x_init, y_init = _initial_data(n_init=6)
+    optimizer = bo.SyntheticBayesianOptimizer(
+        test_function="branin",
+        x_init=x_init,
+        y_init=y_init,
+        acquisition_function="random",
+        seed=42,
+    )
+    grid = np.linspace(-5, 10, 12).reshape(-1, 2)
+
+    state_before = optimizer._rng.get_state()[1].copy()
+    first = optimizer.acquisition_surface(grid)
+    second = optimizer.acquisition_surface(grid)
+
+    np.testing.assert_array_equal(first, second)
+    np.testing.assert_array_equal(optimizer._rng.get_state()[1], state_before)
