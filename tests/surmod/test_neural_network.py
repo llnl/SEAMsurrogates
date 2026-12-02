@@ -1,0 +1,89 @@
+import pytest
+import torch
+from torch import nn
+
+from surmod.neural_network import NeuralNet
+
+
+def _layer_types(model: NeuralNet) -> list[type]:
+    return [type(layer) for layer in model.layers]
+
+
+@pytest.mark.parametrize(
+    "hidden_sizes, expected_layers",
+    [
+        ([], [nn.Linear]),
+        ([4], [nn.Linear, nn.ReLU, nn.Linear]),
+        ([4, 3], [nn.Linear, nn.ReLU, nn.Linear, nn.ReLU, nn.Linear]),
+    ],
+)
+def test_neural_net_layer_structure(hidden_sizes, expected_layers):
+    model = NeuralNet(3, hidden_sizes, 2, initialize_weights_normal=False)
+
+    assert _layer_types(model) == expected_layers
+
+
+@pytest.mark.parametrize("hidden_sizes", [[], [5], [5, 4], [8, 8, 8]])
+def test_neural_net_output_shape(hidden_sizes):
+    model = NeuralNet(3, hidden_sizes, 2, initialize_weights_normal=False)
+
+    output = model(torch.zeros(7, 3))
+
+    assert output.shape == (7, 2)
+
+
+def test_neural_net_layer_widths_follow_hidden_sizes():
+    model = NeuralNet(3, [6, 4], 2, initialize_weights_normal=False)
+
+    linear_layers = [layer for layer in model.layers if isinstance(layer, nn.Linear)]
+
+    assert [(layer.in_features, layer.out_features) for layer in linear_layers] == [
+        (3, 6),
+        (6, 4),
+        (4, 2),
+    ]
+
+
+@pytest.mark.parametrize(
+    "activation, expected",
+    [("relu", nn.ReLU), ("sigmoid", nn.Sigmoid), ("tanh", nn.Tanh)],
+)
+def test_neural_net_uses_requested_activation(activation, expected):
+    model = NeuralNet(3, [4], 1, False, activation=activation)
+
+    assert expected in _layer_types(model)
+
+
+def test_neural_net_rejects_unsupported_activation():
+    with pytest.raises(ValueError, match="Unsupported activation"):
+        NeuralNet(3, [4], 1, False, activation="swish")
+
+
+def test_neural_net_normal_init_zeroes_biases():
+    model = NeuralNet(3, [5, 5], 1, initialize_weights_normal=True)
+
+    for layer in model.layers:
+        if isinstance(layer, nn.Linear):
+            assert torch.all(layer.bias == 0)
+
+
+def test_neural_net_without_hidden_layers_is_linear():
+    # With no hidden layers the network is a linear model, so it must be able to
+    # fit linear data exactly and cannot represent a nonlinear function.
+    torch.manual_seed(0)
+    x = torch.linspace(-1, 1, 40).reshape(-1, 1)
+    y_linear = 2.0 * x + 0.5
+    y_nonlinear = x**2
+
+    def fit_error(y):
+        model = NeuralNet(1, [], 1, initialize_weights_normal=False)
+        optimizer = torch.optim.Adam(model.parameters(), lr=0.05)
+        for _ in range(500):
+            optimizer.zero_grad()
+            loss = nn.functional.mse_loss(model(x), y)
+            loss.backward()
+            optimizer.step()
+        return loss.item()
+
+    assert fit_error(y_linear) < 1e-4
+    assert fit_error(y_nonlinear) > 1e-2

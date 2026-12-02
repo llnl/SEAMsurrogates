@@ -13,10 +13,11 @@ Usage examples:
 ./bo_sandbox.py
 ./bo_sandbox.py --test-function parabola --acquisition EI --init-design lhd --save-animation
 ./bo_sandbox.py --test-function parabola --acquisition EI --n-iter 15
-./bo_sandbox.py --test-function parabola --acquisition random --n-iter 15 --n-initial 10
-./bo_sandbox.py --test-function ackley --acquisition UCB --n-initial 3 --n-iter 20 --beta 2.0
-./bo_sandbox.py --test-function branin --acquisition UCB --n-iter 20 --n-initial 3 --seed 2
-./bo_sandbox.py --test-function branin --acquisition UCB --n-iter 20 --n-initial 3 --no-scale-x
+./bo_sandbox.py --test-function parabola --acquisition random --n-iter 15 --n-init 10
+./bo_sandbox.py --test-function ackley --acquisition UCB --n-init 3 --n-iter 20 --beta 2.0
+./bo_sandbox.py --test-function branin --acquisition UCB --n-iter 20 --n-init 3 --seed 2
+./bo_sandbox.py --test-function branin --acquisition UCB --n-iter 20 --n-init 3 --no-scale-x
+./bo_sandbox.py --test-function branin --acquisition EI --normalize-y
 """
 
 import argparse
@@ -25,12 +26,14 @@ import time
 from collections.abc import Generator
 from datetime import datetime
 from pathlib import Path
+from typing import Any, cast
 
 import imageio.v2 as imageio
 import matplotlib.figure
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
+from mpl_toolkits.mplot3d import Axes3D
 
 from surmod import bayesian_optimization as bo
 from surmod.test_functions import load_test_function
@@ -161,7 +164,7 @@ def parse_arguments() -> argparse.Namespace:
 
 
 def run_bayesian_optimization(
-    bopt: bo.BayesianOptimizer,
+    bopt: bo.SyntheticBayesianOptimizer,
     x_grid: np.ndarray,
     x1_grid: np.ndarray,
 ) -> Generator[dict, None, None]:
@@ -224,12 +227,12 @@ def _capture_frame(fig: matplotlib.figure.Figure, frames: list) -> None:
 
 
 def setup_figure(
-    bopt: bo.BayesianOptimizer,
+    bopt: bo.SyntheticBayesianOptimizer,
     x1_grid: np.ndarray,
     x2_grid: np.ndarray,
     y_grid: np.ndarray,
     x_sample: np.ndarray,
-    synth_function: object,
+    synth_function: Any,
     global_optima: list,
     test_function: str,
     kernel: str,
@@ -263,8 +266,8 @@ def setup_figure(
     )
 
     ax1 = fig.add_subplot(131, aspect="equal")
-    ax2 = fig.add_subplot(132, projection="3d")
-    ax3 = fig.add_subplot(133, projection="3d")
+    ax2 = cast(Axes3D, fig.add_subplot(132, projection="3d"))
+    ax3 = cast(Axes3D, fig.add_subplot(133, projection="3d"))
 
     title_lines = [
         f"{test_function} with {kernel} kernel",
@@ -304,7 +307,7 @@ def setup_figure(
 
     # Fit initial GP for visualization
     gp_initial = bopt.gp_model_fit()
-    acq_init = bopt.score_candidates(x_grid)
+    acq_init = bopt.acquisition_surface(x_grid)
 
     acq_init = acq_init.reshape(x1_grid.shape)
     acq_surface = ax2.plot_surface(x1_grid, x2_grid, acq_init, cmap="viridis_r")
@@ -501,7 +504,7 @@ def save_gif(frames: list, test_function: str, plots_dir: Path) -> None:
         test_function: Test-function name used in the output filename.
         plots_dir: Directory where the GIF is saved.
     """
-    plots_dir.mkdir(exist_ok=True)
+    plots_dir.mkdir(parents=True, exist_ok=True)
     ts = datetime.now().strftime("%m%d_%H%M%S")
     path = plots_dir / f"bayes_opt_animation_{test_function}_{ts}.gif"
     imageio.mimsave(path, frames, fps=2)
@@ -548,7 +551,7 @@ def main() -> None:
         seed=args.seed,
     )
 
-    bopt = bo.BayesianOptimizer(
+    bopt = bo.SyntheticBayesianOptimizer(
         test_function=args.test_function,
         x_init=x_sample,
         y_init=y_sample,
@@ -557,6 +560,11 @@ def main() -> None:
         acquisition_function=args.acquisition,
         n_acquire=args.n_iter,
         seed=args.seed,
+        scale_x=args.scale_x,
+        scale_outputs=args.normalize_y,
+        lengthscale_bounds=tuple(args.lengthscale_bounds),
+        noise_bounds=tuple(args.noise_bounds),
+        fixed_noise=args.fixed_nugget,
         beta=args.beta,
     )
 

@@ -34,8 +34,8 @@ def load_test_settings(
     Raises:
         ValueError: If the provided test_function is not recognized.
     """
-    out_dim, test_function, _ = get_input_spec(test_function)
-    return out_dim, test_function
+    out_dim, function, _ = get_input_spec(test_function)
+    return out_dim, function
 
 
 def simulate_sa_data(

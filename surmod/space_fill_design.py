@@ -41,6 +41,7 @@ def _perm_to_unit_lhd(
     perm: np.ndarray,
     jitter: bool = False,
     rng: np.random.Generator | None = None,
+    offsets: np.ndarray | None = None,
 ) -> np.ndarray:
     """
     Convert a Latin hypercube permutation matrix to unit-hypercube samples.
@@ -49,18 +50,24 @@ def _perm_to_unit_lhd(
         perm: Permutation matrix of shape ``(n_samples, dim)``.
         jitter: Whether to randomly jitter points within each Latin
             hypercube interval. If ``False``, interval midpoints are used.
+            Ignored when ``offsets`` is given.
         rng: Optional random number generator used when jittering. If omitted,
-            a default generator is created.
+            a default generator is created. Ignored when ``offsets`` is given.
+        offsets: Optional positions within each interval, in ``[0, 1]``, with
+            the same shape as ``perm``. Passing the same offsets for different
+            permutations makes the result depend only on the permutation.
 
     Returns:
         An array of shape ``(n_samples, dim)`` containing samples in the
         unit hypercube.
     """
     n_samples, dim = perm.shape
-    if rng is None:
-        rng = np.random.default_rng()
 
-    if jitter:
+    if offsets is not None:
+        u = offsets
+    elif jitter:
+        if rng is None:
+            rng = np.random.default_rng()
         u = rng.uniform(size=(n_samples, dim))
     else:
         u = np.full((n_samples, dim), 0.5)
@@ -113,9 +120,12 @@ def mindist_criterion(x: np.ndarray) -> float:
         x: Design points with shape ``(n_samples, n_dimensions)``.
 
     Returns:
-        The smallest Euclidean distance between any two distinct points.
+        The smallest Euclidean distance between any two distinct points, or
+        ``inf`` if there are fewer than two points.
     """
     dists = _pairwise_distances(x)
+    if dists.size == 0:
+        return float("inf")
     return float(np.min(dists))
 
 
@@ -162,7 +172,6 @@ def maximin_sa_lhd(
     it: int = 2000,
     p: float = 50,
     profile: str = "GEOM",
-    Imax: int = 100,
     jitter: bool = False,
     return_history: bool = False,
 ):
@@ -183,9 +192,7 @@ def maximin_sa_lhd(
         c: Geometric cooling factor.
         it: Number of simulated annealing iterations.
         p: Exponent used by the phi-p criterion.
-        profile: Cooling schedule, such as ``"GEOM"`` or ``"LINEAR"``.
-        Imax: Number of non-improving iterations used by the Morris-style
-            stagnation adjustment.
+        profile: Cooling schedule, either ``"GEOM"`` or ``"LINEAR"``.
         jitter: Whether to randomly jitter points within Latin hypercube
             intervals.
         return_history: If ``True``, return the optimized design and
@@ -203,7 +210,17 @@ def maximin_sa_lhd(
     dim = len(bounds_low)
 
     perm = _lhd_permutation_matrix(n_samples, dim, rng)
-    x_unit = _perm_to_unit_lhd(perm, jitter=jitter, rng=rng)
+
+    # Draw the position of each point within its interval once. Every candidate
+    # then uses the same offsets, so a design's score depends only on its
+    # permutation and the design that is returned is the one that was scored.
+    if jitter:
+        offsets = rng.uniform(size=(n_samples, dim))
+    else:
+        offsets = np.full((n_samples, dim), 0.5)
+
+    x_unit = _perm_to_unit_lhd(perm, offsets=offsets)
+    initial_unit = x_unit.copy()
     current_phi = phi_p_criterion(x_unit, p=p)
 
     best_perm = perm.copy()
@@ -213,9 +230,10 @@ def maximin_sa_lhd(
     temp_values = []
     proba_values = []
 
-    no_improve = 0
+    # With fewer than two points there is nothing to swap, so skip the annealing.
+    n_iterations = it if n_samples >= 2 else 0
 
-    for k in range(it):
+    for k in range(n_iterations):
         temp = max(_temperature(profile, T0, c, k, it), 1e-12)
         temp_values.append(temp)
 
@@ -225,7 +243,7 @@ def maximin_sa_lhd(
         i, j = rng.choice(n_samples, size=2, replace=False)
         cand_perm[i, col], cand_perm[j, col] = cand_perm[j, col], cand_perm[i, col]
 
-        cand_unit = _perm_to_unit_lhd(cand_perm, jitter=jitter, rng=rng)
+        cand_unit = _perm_to_unit_lhd(cand_perm, offsets=offsets)
         cand_phi = phi_p_criterion(cand_unit, p=p)
 
         delta = cand_phi - current_phi
@@ -249,49 +267,20 @@ def maximin_sa_lhd(
             if cand_phi < best_phi:
                 best_phi = cand_phi
                 best_perm = cand_perm.copy()
-                no_improve = 0
-            else:
-                no_improve += 1
-        else:
-            no_improve += 1
 
         crit_values.append(current_phi)
 
-        # crude Morris-style stagnation nudge
-        if profile.upper() == "GEOM_MORRIS" and no_improve >= Imax:
-            no_improve = 0
-            col = rng.integers(dim)
-            idx = rng.choice(n_samples, size=min(4, n_samples), replace=False)
-            shuffled = cand_perm[idx, col].copy()
-            rng.shuffle(shuffled)
-            perm[idx, col] = shuffled
-            x_unit = _perm_to_unit_lhd(perm, jitter=jitter, rng=rng)
-            current_phi = phi_p_criterion(x_unit, p=p)
-
-            if current_phi < best_phi:
-                best_phi = current_phi
-                best_perm = perm.copy()
-
-    best_unit = _perm_to_unit_lhd(best_perm, jitter=jitter, rng=rng)
+    best_unit = _perm_to_unit_lhd(best_perm, offsets=offsets)
     best_design = _scale_to_bounds(best_unit, bounds_low, bounds_high)
 
     result = {
         "design": best_design,
-        "InitialDesign": _scale_to_bounds(
-            _perm_to_unit_lhd(
-                _lhd_permutation_matrix(n_samples, dim, np.random.default_rng(seed)),
-                jitter=jitter,
-                rng=np.random.default_rng(seed),
-            ),
-            bounds_low,
-            bounds_high,
-        ),
+        "InitialDesign": _scale_to_bounds(initial_unit, bounds_low, bounds_high),
         "T0": T0,
         "c": c,
         "it": it,
         "p": p,
         "profile": profile,
-        "Imax": Imax,
         "critValues": np.asarray(crit_values, dtype=float),
         "tempValues": np.asarray(temp_values, dtype=float),
         "probaValues": np.asarray(proba_values, dtype=float),
@@ -342,7 +331,8 @@ def latin_hypercube_design(bounds_low, bounds_high, n_samples: int, seed: int):
     bounds_high = np.asarray(bounds_high, dtype=float)
     dim = len(bounds_low)
 
-    sampler = qmc.LatinHypercube(d=dim, seed=seed)
+    # SciPy's stubs only list ``rng``, but ``seed`` is still accepted.
+    sampler = qmc.LatinHypercube(d=dim, seed=seed)  # type: ignore
     x_unit = sampler.random(n=n_samples)
     return qmc.scale(x_unit, bounds_low, bounds_high)
 

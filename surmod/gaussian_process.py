@@ -16,7 +16,7 @@ from botorch.fit import fit_gpytorch_mll
 from botorch.models import SingleTaskGP
 from botorch.models.transforms.input import Normalize
 from botorch.models.transforms.outcome import Standardize
-from gpytorch.constraints import Interval
+from gpytorch.constraints import Interval, Positive
 from gpytorch.kernels import MaternKernel, PeriodicKernel, RBFKernel, ScaleKernel
 from gpytorch.mlls import ExactMarginalLogLikelihood
 from numpy.typing import NDArray
@@ -55,11 +55,69 @@ def nugget_to_bounds(nugget: float) -> tuple[float, float]:
     return (low, high)
 
 
+def _validate_bounds(name: str, bounds: tuple[float, float]) -> None:
+    """
+    Check that a pair of bounds is a valid interval for a positive parameter.
+
+    Lengthscales, noise variances, and output scales must all be positive, so
+    the lower bound has to be above zero.
+
+    Args:
+        name: Name of the argument, used in the error message.
+        bounds: ``(low, high)`` pair to check.
+
+    Raises:
+        ValueError: If ``bounds`` is not a pair, or if ``0 < low < high`` does
+            not hold, which also rejects equal bounds and NaN values.
+    """
+    try:
+        low, high = bounds
+    except (TypeError, ValueError):
+        raise ValueError(
+            f"{name} must be a (low, high) pair, got {bounds!r}."
+        ) from None
+
+    if not 0 < low < high:
+        raise ValueError(f"{name} must satisfy 0 < low < high, got ({low}, {high}).")
+
+
+def _sample_log_uniform(constraint, default_range: tuple[float, float]) -> float:
+    """
+    Draw a random starting value log-uniformly within a parameter constraint.
+
+    The draw uses the overlap of the constraint's bounds and ``default_range``,
+    so constraints that contain the default range behave as they always did. If
+    there is no overlap, for example when the user supplies narrow or shifted
+    bounds, the constraint's own bounds are used so the value is always valid.
+
+    Args:
+        constraint: GPyTorch interval constraint with ``lower_bound`` and
+            ``upper_bound``.
+        default_range: Preferred ``(low, high)`` range for starting values.
+
+    Returns:
+        A starting value inside the constraint's bounds.
+    """
+    low = float(constraint.lower_bound.item())
+    high = float(constraint.upper_bound.item())
+
+    start_low = max(low, default_range[0])
+    start_high = min(high, default_range[1])
+
+    if start_high <= start_low:
+        start_low, start_high = max(low, 1e-16), high
+
+    if start_high <= start_low or not np.isfinite(start_high):
+        return start_low
+
+    return float(10 ** np.random.uniform(np.log10(start_low), np.log10(start_high)))
+
+
 def fit_gpytorch_mll_multistart(
     build_model_and_mll,
     n_restarts: int = 10,
     seed: int | None = None,
-):
+) -> tuple[SingleTaskGP, ExactMarginalLogLikelihood, float]:
     """
     Fit a Gaussian process marginal log likelihood from multiple random starts.
 
@@ -84,8 +142,8 @@ def fit_gpytorch_mll_multistart(
         torch.manual_seed(seed)
         np.random.seed(seed)
 
-    best_model = None
-    best_mll = None
+    best_model: SingleTaskGP | None = None
+    best_mll: ExactMarginalLogLikelihood | None = None
     best_loss = float("inf")
 
     for i in range(n_restarts):
@@ -95,26 +153,22 @@ def fit_gpytorch_mll_multistart(
 
         with torch.no_grad():
             if hasattr(model.covar_module.base_kernel, "lengthscale"):
-                model.covar_module.base_kernel.lengthscale = 10 ** np.random.uniform(
-                    -2, 1
+                base_kernel: Any = model.covar_module.base_kernel
+                model.covar_module.base_kernel.lengthscale = _sample_log_uniform(
+                    base_kernel.raw_lengthscale_constraint, (1e-2, 10.0)
                 )
 
             if hasattr(model.covar_module, "outputscale"):
-                model.covar_module.outputscale = 10 ** np.random.uniform(-1, 1)
+                covar_module: Any = model.covar_module
+                model.covar_module.outputscale = _sample_log_uniform(
+                    covar_module.raw_outputscale_constraint, (1e-1, 10.0)
+                )
 
             if hasattr(model.likelihood, "noise") and not _noise_is_fixed(model):
                 noise_constraint = model.likelihood.noise_covar.raw_noise_constraint
-                low = float(noise_constraint.lower_bound.item())
-                high = float(noise_constraint.upper_bound.item())
-
-                # sample log-uniformly within the active constraint bounds
-                low = max(low, 1e-16)
-                if high <= low:
-                    noise_value = low
-                else:
-                    noise_value = 10 ** np.random.uniform(np.log10(low), np.log10(high))
-
-                model.likelihood.noise = noise_value
+                model.likelihood.noise = _sample_log_uniform(
+                    noise_constraint, (1e-16, float("inf"))
+                )
 
         abnormal = False
         fit_failed = False
@@ -212,7 +266,7 @@ class GPSurrogate:
         scale_x: Whether to normalize inputs to the unit cube.
         scale_outputs: Whether to standardize outputs.
         lengthscale_bounds: Bounds on the lengthscale parameter(s), current option is for inputs scaled to [0,1]. Defaults to [1e-2,10]
-        noise_bounds: Bounds on the nugget parameter, default is assuming output scaled to mean 0, variance 1. Defaults to [1e-16,1e-1]
+        noise_bounds: Bounds on the nugget parameter, default is assuming output scaled to mean 0, variance 1. Defaults to [1e-8,1e-1]
         seed: Random seed for reproducible hyperparameter optimization.
     """
 
@@ -253,8 +307,16 @@ class GPSurrogate:
                 defaults assume outputs scaled to mean 0 and variance 1.
             optimization_restarts: Number of random hyperparameter
                 optimization restarts.
-            fixed_noise: Optional fixed likelihood noise value.
+            fixed_noise: Optional fixed likelihood noise value. When given,
+                the noise is not optimized and ``noise_bounds`` is ignored.
             seed: Random seed for reproducible hyperparameter optimization.
+
+        Raises:
+            ValueError: If ``lengthscale_bounds``, ``noise_bounds``, or
+                ``outputscale_bounds`` is not a ``(low, high)`` pair with
+                ``0 < low < high``, or if ``fixed_noise`` is not positive.
+                ``noise_bounds`` is only checked when ``fixed_noise`` is not
+                given.
         """
         self.x_train: torch.Tensor = torch.as_tensor(x_train, dtype=torch.float64)
         self.y_train: torch.Tensor = torch.as_tensor(
@@ -278,6 +340,12 @@ class GPSurrogate:
         self.seed: int | None = seed
         self.model: SingleTaskGP | None = None
         self.mll: ExactMarginalLogLikelihood | None = None
+        _validate_bounds("lengthscale_bounds", lengthscale_bounds)
+        if fixed_noise is None:
+            _validate_bounds("noise_bounds", noise_bounds)
+        elif not fixed_noise > 0:
+            raise ValueError(f"fixed_noise must be positive, got {fixed_noise}.")
+        _validate_bounds("outputscale_bounds", outputscale_bounds)
         self.lengthscale_bounds = lengthscale_bounds
         self.noise_bounds = noise_bounds
         self.outputscale_bounds = outputscale_bounds
@@ -292,8 +360,13 @@ class GPSurrogate:
             A scaled kernel module.
 
         Raises:
-            ValueError: If the kernel type is unsupported.
+            ValueError: If the kernel type is unsupported, or if the periodic
+                kernel is requested with ``isotropic=True``.
         """
+        if self.kernel == "periodic" and self.isotropic:
+            # GPyTorch's PeriodicKernel cannot be built without ard_num_dims.
+            raise ValueError("kernel='periodic' does not support isotropic=True.")
+
         input_dim = self.x_train.shape[1]
         ard_num_dims = None if self.isotropic else input_dim
         lengthscale_constraint = Interval(*self.lengthscale_bounds)
@@ -345,14 +418,18 @@ class GPSurrogate:
             input_transform=input_transform,
             outcome_transform=outcome_transform,
         )
-        self.model.likelihood.noise_covar.register_constraint(
-            "raw_noise",
-            Interval(*self.noise_bounds),
-        )
+        likelihood: Any = self.model.likelihood
+        if self.fixed_noise is None:
+            noise_constraint = Interval(*self.noise_bounds)
+        else:
+            # The noise is not optimized, so noise_bounds do not apply.
+            noise_constraint = Positive()
+        likelihood.noise_covar.register_constraint("raw_noise", noise_constraint)
+
         if self.fixed_noise is not None:
             with torch.no_grad():
-                self.model.likelihood.noise = float(self.fixed_noise)
-            self.model.likelihood.raw_noise.requires_grad_(False)
+                likelihood.noise = float(self.fixed_noise)
+            likelihood.raw_noise.requires_grad_(False)
 
         self.mll = ExactMarginalLogLikelihood(self.model.likelihood, self.model)
 
@@ -410,10 +487,9 @@ class GPSurrogate:
         self.model.eval()
 
         with torch.no_grad():
-            posterior = self.model.posterior(x_tensor)
-            if include_nugget:
-                mvn = posterior.mvn
-                posterior = self.model.likelihood(mvn)
+            # observation_noise lets BoTorch add the likelihood noise and undo
+            # any output standardization, so the noise is in the original units.
+            posterior = self.model.posterior(x_tensor, observation_noise=include_nugget)
             mean = posterior.mean.squeeze(-1).cpu().numpy()
             std = posterior.variance.clamp_min(0.0).sqrt().squeeze(-1).cpu().numpy()
 
@@ -461,17 +537,44 @@ class GPSurrogate:
         Compute the maximum absolute error and the corresponding input.
 
         Args:
-            output: Predicted values.
-            target: True values.
-            inputs: Inputs corresponding to predictions.
+            output: Predicted values, with one row per input row. Shape
+                ``(n_samples,)`` or ``(n_samples, n_outputs)``.
+            target: True values, with the same number of elements as ``output``.
+            inputs: Inputs corresponding to predictions, shape
+                ``(n_samples, n_features)``.
 
         Returns:
-            Maximum absolute error and associated input row.
+            Maximum absolute error and the input row where it occurs. With
+            several outputs, the error of a row is its largest error across
+            outputs.
+
+        Raises:
+            ValueError: If ``output`` and ``target`` differ in size, or their
+                number of rows does not match ``inputs``.
         """
-        abs_errors = np.abs(output - target)
-        max_idx = np.argmax(abs_errors.flatten())
-        sample_index = max_idx % inputs.shape[0]
-        return float(abs_errors.flatten()[max_idx]), inputs[sample_index]
+        output = np.asarray(output, dtype=float)
+        target = np.asarray(target, dtype=float)
+        n_samples = inputs.shape[0]
+
+        if output.size != target.size:
+            raise ValueError(
+                f"output and target must have the same size, got {output.size} "
+                f"and {target.size}."
+            )
+        if output.size % n_samples != 0:
+            raise ValueError(
+                f"output has {output.size} values, which is not a multiple of the "
+                f"{n_samples} rows in inputs."
+            )
+
+        # One row per sample, so a column vector and a flat array line up
+        # instead of broadcasting against each other.
+        abs_errors = np.abs(
+            output.reshape(n_samples, -1) - target.reshape(n_samples, -1)
+        )
+        row_errors = abs_errors.max(axis=1)
+        sample_index = int(np.argmax(row_errors))
+        return float(row_errors[sample_index]), inputs[sample_index]
 
     def sample_posterior(
         self,
@@ -597,19 +700,18 @@ class GPSurrogate:
         if self.x_train.shape[1] != 2:
             raise ValueError("plot_predictive_mean only supports 2D inputs.")
 
-        test_function_name = test_function
-        test_function = test_functions.load_test_function(test_function)
-        bounds_low = [b[0] for b in test_function._bounds]
-        bounds_high = [b[1] for b in test_function._bounds]
+        synthetic_function = test_functions.load_test_function(test_function)
+        bounds_low = [b[0] for b in synthetic_function._bounds]
+        bounds_high = [b[1] for b in synthetic_function._bounds]
 
         x1 = np.linspace(bounds_low[0], bounds_high[0], 100)
         x2 = np.linspace(bounds_low[1], bounds_high[1], 100)
         x1_grid, x2_grid = np.meshgrid(x1, x2)
         x_grid = np.vstack([x1_grid.ravel(), x2_grid.ravel()]).T
 
-        y_grid = np.array([test_function(torch.tensor(x)) for x in x_grid]).reshape(
-            x1_grid.shape
-        )
+        y_grid = np.array(
+            [synthetic_function(torch.tensor(x)) for x in x_grid]
+        ).reshape(x1_grid.shape)
 
         mu, _ = self.predict(x_grid)
         mu = mu.reshape(x1_grid.shape)
@@ -617,7 +719,8 @@ class GPSurrogate:
         x_train_plot = self.x_train.detach().cpu().numpy()
         y_train_plot = self.y_train.squeeze(-1).detach().cpu().numpy()
 
-        alpha_like = float(self.model.likelihood.noise.detach().cpu().item())
+        likelihood: Any = self.model.likelihood
+        alpha_like = float(likelihood.noise.detach().cpu().item())
 
         fig = plt.figure()
         ax = fig.add_subplot(111, projection="3d")
@@ -659,7 +762,7 @@ class GPSurrogate:
         ax.legend()
 
         timestamp = datetime.now().strftime("%m%d_%H%M%S")
-        path_to_plot = plots_dir / f"{test_function_name}_gp_mean_{timestamp}.png"
+        path_to_plot = plots_dir / f"{test_function}_gp_mean_{timestamp}.png"
         fig = plt.gcf()
         plt.tight_layout()
         save_figure(fig, path_to_plot)
@@ -688,10 +791,9 @@ class GPSurrogate:
         if self.x_train.shape[1] != 2:
             raise ValueError("plot_predictive_std_dev only supports 2D inputs.")
 
-        test_function_name = test_function
-        test_function = test_functions.load_test_function(test_function)
-        bounds_low = [b[0] for b in test_function._bounds]
-        bounds_high = [b[1] for b in test_function._bounds]
+        synthetic_function = test_functions.load_test_function(test_function)
+        bounds_low = [b[0] for b in synthetic_function._bounds]
+        bounds_high = [b[1] for b in synthetic_function._bounds]
 
         x1 = np.linspace(bounds_low[0], bounds_high[0], 100)
         x2 = np.linspace(bounds_low[1], bounds_high[1], 100)
@@ -703,7 +805,8 @@ class GPSurrogate:
 
         x_train_plot = self.x_train.detach().cpu().numpy()
 
-        alpha_like = float(self.model.likelihood.noise.detach().cpu().item())
+        likelihood: Any = self.model.likelihood
+        alpha_like = float(likelihood.noise.detach().cpu().item())
 
         fig, ax = plt.subplots(figsize=(8, 6))
         ax.grid(False)
@@ -745,7 +848,7 @@ class GPSurrogate:
         fig.colorbar(c, ax=ax, label="Predictive Standard Deviation")
 
         timestamp = datetime.now().strftime("%m%d_%H%M%S")
-        path_to_plot = plots_dir / f"{test_function_name}_gp_std_dev_{timestamp}.png"
+        path_to_plot = plots_dir / f"{test_function}_gp_std_dev_{timestamp}.png"
         plt.tight_layout()
         save_figure(fig, path_to_plot)
 
@@ -761,21 +864,24 @@ class GPSurrogate:
             "isotropic": self.isotropic,
         }
 
+        covar_module: Any = self.model.covar_module
+        likelihood: Any = self.model.likelihood
+
         with torch.no_grad():
-            base_kernel = self.model.covar_module.base_kernel
+            base_kernel: Any = covar_module.base_kernel
             params["lengthscale"] = (
                 base_kernel.lengthscale.detach().cpu().numpy().reshape(-1).tolist()
                 if hasattr(base_kernel, "lengthscale")
                 else None
             )
             params["outputscale"] = (
-                float(self.model.covar_module.outputscale.detach().cpu().item())
-                if hasattr(self.model.covar_module, "outputscale")
+                float(covar_module.outputscale.detach().cpu().item())
+                if hasattr(covar_module, "outputscale")
                 else None
             )
             params["noise"] = (
-                float(self.model.likelihood.noise.detach().cpu().item())
-                if hasattr(self.model.likelihood, "noise")
+                float(likelihood.noise.detach().cpu().item())
+                if hasattr(likelihood, "noise")
                 else None
             )
 

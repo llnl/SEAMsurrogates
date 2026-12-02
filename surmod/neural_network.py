@@ -49,7 +49,8 @@ class NeuralNet(nn.Module):
 
         Args:
             input_size: Number of input features.
-            hidden_sizes: Sizes of hidden layers.
+            hidden_sizes: Sizes of hidden layers. An empty list gives a linear
+                model with no hidden layers.
             output_size: Number of output features.
             initialize_weights_normal: Whether to initialize weights with a
                 normal distribution.
@@ -71,17 +72,14 @@ class NeuralNet(nn.Module):
             )
         activation_fn = activation_map[activation]
 
-        # Create the first hidden layer
-        self.layers.append(nn.Linear(input_size, hidden_sizes[0]))
-
-        # Create hidden layers based on the hidden_sizes list
-        for i in range(len(hidden_sizes) - 1):
-            self.layers.append(activation_fn())
-            self.layers.append(nn.Linear(hidden_sizes[i], hidden_sizes[i + 1]))
-
-        # Add the final output layer
-        self.layers.append(activation_fn())
-        self.layers.append(nn.Linear(hidden_sizes[-1], output_size))
+        # One linear layer between each pair of widths, with an activation after
+        # every layer except the last. An empty hidden_sizes gives a single
+        # linear layer from input to output.
+        widths = [input_size, *hidden_sizes, output_size]
+        for i in range(len(widths) - 1):
+            if i > 0:
+                self.layers.append(activation_fn())
+            self.layers.append(nn.Linear(widths[i], widths[i + 1]))
 
         # Initialize weights
         if initialize_weights_normal:

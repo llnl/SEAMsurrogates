@@ -85,7 +85,8 @@ def split_data(
         df: Input DataFrame where the last column is the output.
         LHD: If True, use Latin Hypercube Design for selecting training
             samples; if False, use random split.
-        n_train: Number of training samples to select.
+        n_train: Number of training samples to select. If it equals the number
+            of rows, every row is used for training and the test set is empty.
         seed: Random seed for reproducibility.
 
     Returns:
@@ -95,13 +96,17 @@ def split_data(
         y_test: Testing labels array (1D).
 
     Raises:
-        ValueError: If n_train is greater than the total number of samples in df.
+        ValueError: If n_train is less than 1 or greater than the total number
+            of samples in df.
     """
     # Split the data into features (x) and labels (y)
     data = df.to_numpy()
     x = data[:, :-1]
     y = data[:, -1]
     n_total, k = x.shape
+
+    if n_train < 1:
+        raise ValueError(f"n_train must be at least 1, got {n_train}.")
 
     # Ensure n_train is not greater than total_samples
     if n_train > n_total:
@@ -114,17 +119,18 @@ def split_data(
             "Using n_train closest points to Latin Hypercube Design for "
             "training points.\n"
         )
-        # Latin Hypercube Sampling for n_train points in k dimensions
+        # Latin Hypercube Sampling for n_train points in k dimensions, in [0, 1]^k
         LHD_gen = qmc.LatinHypercube(d=k, seed=seed)  # type: ignore
         x_lhd = LHD_gen.random(n=n_train)
 
-        # Scale LHD points to the range of x
+        # Match in unit space so inputs with large ranges do not dominate the
+        # distance. Constant columns get a range of 1 to avoid dividing by zero.
         x_min = x.min(axis=0)
-        x_range = np.ptp(x, axis=0)  # ptp = peak-to-peak = max - min
-        x_lhd = x_lhd * x_range + x_min
+        x_range = np.where(np.ptp(x, axis=0) > 0, np.ptp(x, axis=0), 1.0)
+        x_unit = (x - x_min) / x_range
 
         # Build KDTree for nearest neighbor search
-        tree = cKDTree(x)
+        tree = cKDTree(x_unit)
 
         def query_unique(tree_obj, small_data):
             used_indices = set()
@@ -132,8 +138,10 @@ def split_data(
             unique_distances = []
 
             for point in small_data:
-                distances, indices = tree_obj.query(point, k=50)
-                for dist, idx in zip(distances, indices):
+                # Only len(used_indices) points are taken, so at least one of
+                # the len(used_indices) + 1 nearest neighbors is still free.
+                distances, indices = tree_obj.query(point, k=len(used_indices) + 1)
+                for dist, idx in zip(np.atleast_1d(distances), np.atleast_1d(indices)):
                     if idx not in used_indices:
                         used_indices.add(idx)
                         unique_indices.append(idx)
@@ -150,6 +158,12 @@ def split_data(
         mask[index] = False
         x_test = x[mask]
         y_test = y[mask].reshape(-1)
+    elif n_train == n_total:
+        # train_test_split rejects an empty test set, so shuffle the rows and use
+        # all of them for training, as the LHD branch does.
+        order = np.random.default_rng(seed).permutation(n_total)
+        x_train, y_train = x[order], y[order].reshape(-1)
+        x_test, y_test = x[:0], y[:0].reshape(-1)
     else:
         # Standard random split with exact n_train samples
         x_train, x_test, y_train, y_test = train_test_split(

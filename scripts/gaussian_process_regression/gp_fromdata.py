@@ -74,9 +74,9 @@ def parse_arguments():
     )
 
     data_options.add_argument(
-        "--LHD",
+        "--lhd",
         action="store_true",
-        help="Use an LHD design (passed into split_data if supported).",
+        help="Select training points closest to a Latin hypercube design instead of a random split.",
     )
 
     data_options.add_argument(
@@ -158,7 +158,7 @@ def main():
     lengthscale_bounds = tuple(args.lengthscale_bounds)
     noise_bounds = tuple(args.noise_bounds)
     seed = args.seed
-    use_lhd = args.LHD
+    use_lhd = args.lhd
     log_y = args.log_y
 
     # Set output directories relative to this script

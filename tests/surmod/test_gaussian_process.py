@@ -213,3 +213,242 @@ def test_fit_runs_on_small_dataset(train_data, test_data):
     mean, std = gp.predict()
     assert mean.shape == (4,)
     assert std.shape == (4,)
+
+
+@pytest.mark.parametrize(
+    "bounds_kwargs",
+    [
+        {"lengthscale_bounds": (0.5, 2.0)},
+        {"lengthscale_bounds": (20.0, 50.0)},
+        {"outputscale_bounds": (20.0, 50.0)},
+        {"outputscale_bounds": (1e-6, 1e-5)},
+        {"noise_bounds": (0.2, 0.5)},
+    ],
+)
+def test_fit_works_with_bounds_outside_default_restart_range(train_data, bounds_kwargs):
+    # Random restarts used to start from a hard-coded range and crashed when the
+    # user's bounds did not contain it.
+    x_train, y_train = train_data
+
+    gp = GPSurrogate(
+        x_train=x_train,
+        y_train=y_train,
+        optimization_restarts=2,
+        seed=0,
+        **bounds_kwargs,
+    )
+    gp.fit()
+
+    params = gp.get_fitted_parameters()
+    if "lengthscale_bounds" in bounds_kwargs:
+        low, high = bounds_kwargs["lengthscale_bounds"]
+        assert all(low <= value <= high for value in params["lengthscale"])
+    if "outputscale_bounds" in bounds_kwargs:
+        low, high = bounds_kwargs["outputscale_bounds"]
+        assert low <= params["outputscale"] <= high
+    if "noise_bounds" in bounds_kwargs:
+        low, high = bounds_kwargs["noise_bounds"]
+        assert low <= params["noise"] <= high
+
+
+def test_fit_is_reproducible_for_a_given_seed(train_data):
+    x_train, y_train = train_data
+
+    def fitted_lengthscale():
+        gp = GPSurrogate(
+            x_train=x_train, y_train=y_train, optimization_restarts=2, seed=5
+        )
+        gp.fit()
+        return gp.get_fitted_parameters()["lengthscale"]
+
+    assert fitted_lengthscale() == fitted_lengthscale()
+
+
+@pytest.mark.parametrize(
+    "name", ["lengthscale_bounds", "noise_bounds", "outputscale_bounds"]
+)
+@pytest.mark.parametrize(
+    "bounds",
+    [
+        (5.0, 1.0),
+        (2.0, 2.0),
+        (float("nan"), 1.0),
+        (1.0, float("nan")),
+        (0.0, 1.0),
+        (-1.0, 1.0),
+        (-5.0, -1.0),
+    ],
+)
+def test_invalid_bounds_raise_clear_error(train_data, name, bounds):
+    x_train, y_train = train_data
+
+    with pytest.raises(ValueError, match=f"{name} must satisfy 0 < low < high"):
+        GPSurrogate(x_train=x_train, y_train=y_train, **{name: bounds})
+
+
+@pytest.mark.parametrize("bounds", [(1.0,), (1.0, 2.0, 3.0), 5.0])
+def test_bounds_that_are_not_a_pair_raise_clear_error(train_data, bounds):
+    x_train, y_train = train_data
+
+    with pytest.raises(ValueError, match="lengthscale_bounds must be a"):
+        GPSurrogate(x_train=x_train, y_train=y_train, lengthscale_bounds=bounds)
+
+
+@pytest.mark.parametrize(
+    "name, bounds",
+    [
+        ("lengthscale_bounds", (0.5, 2.0)),
+        ("noise_bounds", (1e-6, 1e-2)),
+        ("outputscale_bounds", (0.1, 100.0)),
+    ],
+)
+def test_valid_bounds_are_accepted(train_data, name, bounds):
+    x_train, y_train = train_data
+
+    gp = GPSurrogate(x_train=x_train, y_train=y_train, **{name: bounds})
+
+    assert getattr(gp, name) == bounds
+
+
+def test_periodic_kernel_with_isotropic_raises_clear_error(train_data):
+    x_train, y_train = train_data
+
+    with pytest.raises(ValueError, match="periodic.*does not support isotropic"):
+        GPSurrogate(x_train=x_train, y_train=y_train, kernel="periodic", isotropic=True)
+
+
+@pytest.mark.parametrize(
+    "kernel, isotropic",
+    [
+        ("rbf", False),
+        ("rbf", True),
+        ("matern", False),
+        ("matern", True),
+        ("periodic", False),
+    ],
+)
+def test_supported_kernel_and_isotropy_combinations_build(
+    train_data, kernel, isotropic
+):
+    x_train, y_train = train_data
+
+    gp = GPSurrogate(
+        x_train=x_train, y_train=y_train, kernel=kernel, isotropic=isotropic
+    )
+
+    assert gp.model is not None
+
+
+@pytest.mark.parametrize("fixed_noise", [1e-14, 1e-10, 1e-3, 0.5])
+def test_fixed_noise_is_used_whatever_the_noise_bounds(train_data, fixed_noise):
+    # The noise is not optimized when fixed, so it need not lie inside the
+    # default noise bounds of (1e-8, 1e-1).
+    x_train, y_train = train_data
+
+    gp = GPSurrogate(
+        x_train=x_train,
+        y_train=y_train,
+        fixed_noise=fixed_noise,
+        optimization_restarts=2,
+        seed=0,
+    )
+    gp.fit()
+
+    assert gp.get_fitted_parameters()["noise"] == pytest.approx(fixed_noise, rel=1e-6)
+
+
+def test_fixed_noise_ignores_noise_bounds(train_data):
+    x_train, y_train = train_data
+
+    # Reversed bounds would normally be rejected.
+    gp = GPSurrogate(
+        x_train=x_train,
+        y_train=y_train,
+        fixed_noise=0.05,
+        noise_bounds=(5.0, 1.0),
+    )
+
+    assert gp.fixed_noise == 0.05
+
+
+@pytest.mark.parametrize("fixed_noise", [0.0, -1e-3, float("nan")])
+def test_non_positive_fixed_noise_raises_clear_error(train_data, fixed_noise):
+    x_train, y_train = train_data
+
+    with pytest.raises(ValueError, match="fixed_noise must be positive"):
+        GPSurrogate(x_train=x_train, y_train=y_train, fixed_noise=fixed_noise)
+
+
+def test_noise_bounds_are_still_checked_when_noise_is_not_fixed(train_data):
+    x_train, y_train = train_data
+
+    with pytest.raises(ValueError, match="noise_bounds must satisfy"):
+        GPSurrogate(x_train=x_train, y_train=y_train, noise_bounds=(5.0, 1.0))
+
+
+def _max_error_case(n_samples=6, worst_row=4):
+    inputs = np.arange(n_samples * 2, dtype=float).reshape(n_samples, 2)
+    target = np.zeros(n_samples)
+    output = np.zeros(n_samples)
+    output[worst_row] = 5.0
+    return inputs, output, target, worst_row
+
+
+@pytest.mark.parametrize("output_shape", ["flat", "column"])
+@pytest.mark.parametrize("target_shape", ["flat", "column"])
+def test_compute_max_error_finds_the_right_row_for_any_vector_shape(
+    output_shape, target_shape
+):
+    # A flat array and a column vector must line up row by row rather than
+    # broadcasting against each other.
+    inputs, output, target, worst_row = _max_error_case()
+    if output_shape == "column":
+        output = output.reshape(-1, 1)
+    if target_shape == "column":
+        target = target.reshape(-1, 1)
+
+    max_err, x_at_max = GPSurrogate.compute_max_error(output, target, inputs)
+
+    assert max_err == pytest.approx(5.0)
+    assert np.array_equal(x_at_max, inputs[worst_row])
+
+
+@pytest.mark.parametrize("worst_row, worst_col", [(1, 0), (4, 2), (5, 1)])
+def test_compute_max_error_with_several_outputs_returns_the_input_row(
+    worst_row, worst_col
+):
+    n_samples, n_outputs = 6, 3
+    inputs = np.arange(n_samples * 2, dtype=float).reshape(n_samples, 2)
+    target = np.zeros((n_samples, n_outputs))
+    output = np.zeros((n_samples, n_outputs))
+    output[worst_row, worst_col] = 7.0
+
+    max_err, x_at_max = GPSurrogate.compute_max_error(output, target, inputs)
+
+    assert max_err == pytest.approx(7.0)
+    assert np.array_equal(x_at_max, inputs[worst_row])
+
+
+def test_compute_max_error_uses_absolute_error():
+    inputs = np.array([[1.0], [2.0], [3.0]])
+    output = np.array([0.0, -9.0, 1.0])
+    target = np.zeros(3)
+
+    max_err, x_at_max = GPSurrogate.compute_max_error(output, target, inputs)
+
+    assert max_err == pytest.approx(9.0)
+    assert np.array_equal(x_at_max, np.array([2.0]))
+
+
+def test_compute_max_error_rejects_output_and_target_of_different_size():
+    inputs = np.zeros((4, 2))
+
+    with pytest.raises(ValueError, match="same size"):
+        GPSurrogate.compute_max_error(np.zeros(4), np.zeros(5), inputs)
+
+
+def test_compute_max_error_rejects_row_count_that_does_not_match_inputs():
+    inputs = np.zeros((4, 2))
+
+    with pytest.raises(ValueError, match="not a multiple"):
+        GPSurrogate.compute_max_error(np.zeros(6), np.zeros(6), inputs)

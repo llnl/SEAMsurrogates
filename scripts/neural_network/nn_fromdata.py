@@ -75,9 +75,9 @@ def parse_arguments() -> argparse.Namespace:
     )
 
     data_options.add_argument(
-        "--LHD",
+        "--lhd",
         action="store_true",
-        help="Use an LHD design.",
+        help="Select training points closest to a Latin hypercube design instead of a random split.",
     )
 
     data_options.add_argument(
@@ -140,7 +140,7 @@ def main() -> None:
     n_train = args.n_train
     n_test = args.n_test
     seed = args.seed
-    LHD = args.LHD
+    lhd = args.lhd
     log_y = args.log_y
     epochs = args.epochs
     batch_size = args.batch_size
@@ -175,7 +175,7 @@ def main() -> None:
     )
     print("Data subset shape:", df.shape)
     x_train, x_test, y_train, y_test = data_processing.split_data(
-        df, LHD=LHD, n_train=n_train, seed=seed
+        df, LHD=lhd, n_train=n_train, seed=seed
     )
 
     # Apply log transform to outputs if requested
@@ -196,18 +196,18 @@ def main() -> None:
     print("Data normalized (zero mean, unit variance)\n")
 
     # Convert training and test data to float32 tensors
-    x_train = torch.tensor(x_train, dtype=torch.float32)
-    y_train = torch.tensor(y_train, dtype=torch.float32)
-    x_test = torch.tensor(x_test, dtype=torch.float32)
-    y_test = torch.tensor(y_test, dtype=torch.float32)
+    x_train_t = torch.tensor(x_train, dtype=torch.float32)
+    y_train_t = torch.tensor(y_train, dtype=torch.float32)
+    x_test_t = torch.tensor(x_test, dtype=torch.float32)
+    y_test_t = torch.tensor(y_test, dtype=torch.float32)
 
     # Train the neural net
     start_time = time.time()
     model, train_losses, test_losses = nn.train(
-        x_train,
-        y_train,
-        x_test,
-        y_test,
+        x_train_t,
+        y_train_t,
+        x_test_t,
+        y_test_t,
         hidden_sizes,
         epochs,
         learning_rate,
@@ -250,11 +250,13 @@ def main() -> None:
     # Get neural network predictions
     model.eval()  # Set the model to evaluation mode
     with torch.no_grad():
-        predictions = model(x_test)
+        predictions = model(x_test_t)
 
     # Back-transform predictions and test outputs for plotting
     # First denormalize, then (if log was applied) exponentiate
-    y_test_plot = y_scaler.inverse_transform(y_test.numpy().reshape(-1, 1)).reshape(-1)
+    y_test_plot = y_scaler.inverse_transform(y_test_t.numpy().reshape(-1, 1)).reshape(
+        -1
+    )
     predictions_plot = y_scaler.inverse_transform(
         predictions.numpy().reshape(-1, 1)
     ).reshape(-1)

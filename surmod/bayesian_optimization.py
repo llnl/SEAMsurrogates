@@ -97,7 +97,7 @@ def get_synth_global_optima(
         "parabola": ([[0, 0]], 0.0),
         "six_hump_camel": (
             [[0.0898, -0.7126], [-0.0898, 0.7126]],
-            -1.0316,
+            1.0316,
         ),
     }
 
@@ -167,10 +167,9 @@ def select_initial_dataset_indices(
     return np.array(selected, dtype=int)
 
 
-class BayesianOptimizer:
+class BaseBayesianOptimizer:
     def __init__(
         self,
-        test_function: str,
         x_init: np.ndarray,
         y_init: np.ndarray,
         kernel: str = "matern",
@@ -192,14 +191,7 @@ class BayesianOptimizer:
         """
         Perform Bayesian optimization using a Gaussian process surrogate model.
 
-        The optimizer supports analytic acquisition functions, including Expected
-        Improvement, Probability of Improvement, Upper Confidence Bound, and
-        Posterior Variance, as well as uniform random sampling. It can optimize
-        synthetic objective functions directly or select observations from a
-        provided dataset.
-
         Args:
-            test_function: Name of the test function to optimize.
             x_init: Initial input observations.
             y_init: Initial objective values corresponding to ``x_init``.
             kernel: Kernel used by the Gaussian process surrogate. Defaults to
@@ -224,7 +216,6 @@ class BayesianOptimizer:
             **acquisition_kwargs: Additional acquisition-function parameters, such
                 as ``beta`` for UCB.
         """
-        self.test_function = test_function
         self.x_init = np.asarray(x_init, dtype=float)
         self.y_init = np.asarray(y_init, dtype=float).reshape(-1)
 
@@ -254,26 +245,6 @@ class BayesianOptimizer:
         self.init_design_kwargs = init_design_kwargs or {}
         self._rng = np.random.RandomState(seed)
 
-    def evaluate_objective(self, x_next: np.ndarray) -> np.ndarray:
-        """Evaluate the test function at a proposed point."""
-        synthetic_function = load_test_function(self.test_function)
-
-        bounds = self._get_objective_bounds().cpu().numpy()
-        x_next = np.asarray(x_next, dtype=np.float64).reshape(-1)
-        x_next = np.clip(x_next, bounds[0], bounds[1])
-
-        x_tensor = torch.as_tensor(x_next, dtype=torch.float64).unsqueeze(0)
-
-        try:
-            y_tensor = synthetic_function(x_tensor)
-        except ValueError:
-            print("Objective bounds low :", bounds[0])
-            print("Objective bounds high:", bounds[1])
-            print("Tried x_next        :", x_next)
-            raise
-
-        return y_tensor.detach().cpu().numpy().reshape(-1)
-
     def gp_model_fit(self) -> GPSurrogate:
         """Fit and return the Gaussian process surrogate model."""
         self.gp_model = GPSurrogate(
@@ -288,17 +259,10 @@ class BayesianOptimizer:
             outputscale_bounds=self.outputscale_bounds,
             optimization_restarts=self.optimization_restarts,
             fixed_noise=self.fixed_noise,
+            seed=self.seed,
         )
         self.gp_model.fit()
         return self.gp_model
-
-    def _get_objective_bounds(self) -> torch.Tensor:
-        """Return the test function bounds as a two-row tensor."""
-        synthetic_function = load_test_function(self.test_function)
-        bounds_low = [b[0] for b in synthetic_function._bounds]
-        bounds_high = [b[1] for b in synthetic_function._bounds]
-
-        return torch.tensor([bounds_low, bounds_high], dtype=torch.float64)
 
     def _build_analytic_acquisition(self):
         """Build and return the configured analytic acquisition function."""
@@ -325,6 +289,141 @@ class BayesianOptimizer:
             raise ValueError(
                 "Invalid acquisition function. Choose 'EI', 'PI', 'UCB', 'PV', or 'random'."
             )
+
+    def _append_observation(
+        self,
+        x_next: np.ndarray,
+        y_next_scalar: float,
+    ) -> None:
+        """Append a newly evaluated point and value to the optimizer state."""
+        x_next = np.asarray(x_next, dtype=float).reshape(1, -1)
+
+        self.x_all_data = np.vstack((self.x_all_data, x_next))
+        self.y_all_data = np.append(self.y_all_data, y_next_scalar)
+        self.x_acquired = np.vstack((self.x_acquired, x_next))
+        self.y_acquired = np.append(self.y_acquired, y_next_scalar)
+        self.y_max_history = np.append(self.y_max_history, np.max(self.y_all_data))
+
+    def _score_candidates_discrete(
+        self,
+        x_candidates: np.ndarray,
+        rng: np.random.RandomState | None = None,
+    ) -> np.ndarray:
+        """Score candidate points using the configured acquisition strategy."""
+        if self.acquisition.lower() == "random":
+            # Random baseline: uniform scores (does not use surrogate model)
+            rng = self._rng if rng is None else rng
+            return rng.uniform(size=x_candidates.shape[0])
+
+        acq_func = self._build_analytic_acquisition()
+        x_tensor = torch.as_tensor(x_candidates, dtype=torch.float64).unsqueeze(1)
+
+        with torch.no_grad():
+            values = acq_func(x_tensor).detach().cpu().numpy().reshape(-1)
+
+        return values
+
+    def score_candidates(
+        self,
+        x_candidates: np.ndarray,
+    ) -> np.ndarray:
+        """Return acquisition scores for a set of candidate points."""
+        return self._score_candidates_discrete(x_candidates)
+
+    def acquisition_surface(
+        self,
+        x_candidates: np.ndarray,
+    ) -> np.ndarray:
+        """Return acquisition values on their natural scale, for visualization.
+
+        EI is computed in log space for numerical stability, so its scores are
+        exponentiated here. Other acquisition functions are returned unchanged.
+        Candidate selection should use ``score_candidates``, since the
+        exponential does not change the argmax.
+
+        This is for plotting and logging, so it never advances the optimizer's
+        own random number generator: asking for it cannot change which points
+        are acquired. For the random baseline the scores come from a separate
+        generator seeded from the optimizer's seed.
+        """
+        values = self._score_candidates_discrete(
+            x_candidates, rng=np.random.RandomState(self.seed)
+        )
+        if self.acquisition.upper() == "EI":
+            values = np.exp(values)
+        return values
+
+
+class SyntheticBayesianOptimizer(BaseBayesianOptimizer):
+    def __init__(
+        self,
+        test_function: str,
+        x_init: np.ndarray,
+        y_init: np.ndarray,
+        kernel: str = "matern",
+        isotropic: bool = False,
+        acquisition_function: str = "EI",
+        n_acquire: int = 10,
+        seed: int = 42,
+        scale_x: bool = True,
+        scale_outputs: bool = True,
+        lengthscale_bounds: tuple[float, float] = (1e-2, 10.0),
+        noise_bounds: tuple[float, float] = (1e-8, 1e-1),
+        outputscale_bounds: tuple[float, float] = (1e-3, 1e3),
+        optimization_restarts: int = 3,
+        fixed_noise: float | None = None,
+        init_design: str = "random",
+        init_design_kwargs: dict | None = None,
+        **acquisition_kwargs,
+    ):
+        super().__init__(
+            x_init=x_init,
+            y_init=y_init,
+            kernel=kernel,
+            isotropic=isotropic,
+            acquisition_function=acquisition_function,
+            n_acquire=n_acquire,
+            seed=seed,
+            scale_x=scale_x,
+            scale_outputs=scale_outputs,
+            lengthscale_bounds=lengthscale_bounds,
+            noise_bounds=noise_bounds,
+            outputscale_bounds=outputscale_bounds,
+            optimization_restarts=optimization_restarts,
+            fixed_noise=fixed_noise,
+            init_design=init_design,
+            init_design_kwargs=init_design_kwargs,
+            **acquisition_kwargs,
+        )
+        self.test_function = test_function
+
+    def _get_objective_bounds(self) -> torch.Tensor:
+        """Return the test function bounds as a two-row tensor."""
+        synthetic_function = load_test_function(self.test_function)
+        bounds_low = [b[0] for b in synthetic_function._bounds]
+        bounds_high = [b[1] for b in synthetic_function._bounds]
+
+        return torch.tensor([bounds_low, bounds_high], dtype=torch.float64)
+
+    def evaluate_objective(self, x_next: np.ndarray) -> np.ndarray:
+        """Evaluate the test function at a proposed point."""
+        synthetic_function = load_test_function(self.test_function)
+
+        bounds = self._get_objective_bounds().cpu().numpy()
+        x_next = np.asarray(x_next, dtype=np.float64).reshape(-1)
+        x_next = np.clip(x_next, bounds[0], bounds[1])
+
+        x_tensor = torch.as_tensor(x_next, dtype=torch.float64).unsqueeze(0)
+
+        try:
+            y_tensor = synthetic_function(x_tensor)
+        except ValueError:
+            print("Objective bounds low :", bounds[0])
+            print("Objective bounds high:", bounds[1])
+            print("Tried x_next        :", x_next)
+            raise
+
+        return y_tensor.detach().cpu().numpy().reshape(-1)
 
     def propose_location(
         self,
@@ -356,48 +455,8 @@ class BayesianOptimizer:
         x_next = np.clip(np.asarray(x_next, dtype=np.float64), bounds[0], bounds[1])
         return x_next
 
-    def _score_candidates_discrete(
-        self,
-        x_candidates: np.ndarray,
-    ) -> np.ndarray:
-        """Score candidate points using the configured acquisition strategy."""
-        if self.acquisition.lower() == "random":
-            # Random baseline: uniform scores (does not use surrogate model)
-            return self._rng.uniform(size=x_candidates.shape[0])
-
-        acq_func = self._build_analytic_acquisition()
-        x_tensor = torch.as_tensor(x_candidates, dtype=torch.float64).unsqueeze(1)
-
-        with torch.no_grad():
-            values = acq_func(x_tensor).detach().cpu().numpy().reshape(-1)
-
-        return values
-
-    def score_candidates(
-        self,
-        x_candidates: np.ndarray,
-    ) -> np.ndarray:
-        """Return acquisition scores for a set of candidate points."""
-        return self._score_candidates_discrete(x_candidates)
-
-    def _append_observation(
-        self,
-        x_next: np.ndarray,
-        y_next_scalar: float,
-    ) -> None:
-        """Append a newly evaluated point and value to the optimizer state."""
-        x_next = np.asarray(x_next, dtype=float).reshape(1, -1)
-
-        self.x_all_data = np.vstack((self.x_all_data, x_next))
-        self.y_all_data = np.append(self.y_all_data, y_next_scalar)
-        self.x_acquired = np.vstack((self.x_acquired, x_next))
-        self.y_acquired = np.append(self.y_acquired, y_next_scalar)
-        self.y_max_history = np.append(self.y_max_history, np.max(self.y_all_data))
-
     def step(
         self,
-        df: pd.DataFrame | None = None,
-        remaining_indices: set[int] | None = None,
         x_grid: np.ndarray | None = None,
         grid_shape: tuple[int, int] | None = None,
         return_diagnostics: bool = False,
@@ -405,9 +464,22 @@ class BayesianOptimizer:
         """
         Perform one Bayesian optimization step.
 
-        Fits the surrogate model, selects or evaluates the next point, updates
-        the optimizer state, and returns optimization results and optional
-        diagnostics.
+        Fits the surrogate model, proposes the next point, evaluates the test
+        function there, updates the optimizer state, and returns optimization
+        results and optional diagnostics.
+
+        Args:
+            x_grid: Grid of points at which to compute diagnostics.
+            grid_shape: Shape used to reshape grid diagnostics, e.g. for plotting.
+            return_diagnostics: Whether to include GP mean and acquisition
+                diagnostics on ``x_grid`` in the returned snapshot.
+
+        Returns:
+            Snapshot dictionary with the acquired point, its value, and the
+            current best point and value, plus diagnostics if requested.
+
+        Raises:
+            ValueError: If the GP model fails to fit.
         """
         self.gp_model_fit()
         gp = self.gp_model
@@ -419,10 +491,7 @@ class BayesianOptimizer:
         if return_diagnostics and x_grid is not None:
             mu, _ = gp.predict(x_grid)
 
-            acq_values = self.score_candidates(x_grid)
-
-            if self.acquisition.upper() == "EI":
-                acq_values = np.exp(acq_values)
+            acq_values = self.acquisition_surface(x_grid)
 
             snapshot["gp_mean_max_value"] = float(np.max(mu))
             snapshot["gp_mean_max_location"] = np.asarray(x_grid[np.argmax(mu), :])
@@ -431,30 +500,141 @@ class BayesianOptimizer:
                 acq_values.reshape(grid_shape) if grid_shape is not None else acq_values
             )
 
+        x_next = self.propose_location()
+        y_next = self.evaluate_objective(x_next)
+        y_next_scalar = float(y_next[0])
+
+        self._append_observation(x_next, y_next_scalar)
+
+        x_best = self.x_all_data[np.argmax(self.y_all_data), :]
+
+        snapshot.update(
+            {
+                "x_next": np.asarray(x_next, dtype=float),
+                "y_next": y_next_scalar,
+                "y_max": float(np.max(self.y_all_data)),
+                "x_best": x_best,
+                "acquired_max": float(np.max(self.y_all_data)),
+            }
+        )
+
+        return snapshot
+
+    def bayes_opt(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """
+        Run Bayesian optimization on the test function for ``n_acquire`` steps.
+
+        Returns:
+            Tuple of all observed inputs, all observed values, and the running
+            maximum of observed values after each acquisition.
+        """
+        self.x_all_data = self.x_init.copy()
+        self.y_all_data = self.y_init.copy()
+        self.x_acquired = np.empty((0, self.x_init.shape[1]), dtype=float)
+        self.y_acquired = np.empty((0,), dtype=float)
+        self.y_max_history = np.array([np.max(self.y_all_data)], dtype=float)
+
+        for _ in range(self.n_acquire):
+            self.step(return_diagnostics=False)
+
+        return self.x_all_data, self.y_all_data, self.y_max_history
+
+
+class DatasetBayesianOptimizer(BaseBayesianOptimizer):
+    """Bayesian optimization over a fixed dataset.
+
+    This subclass exposes only the dataset-driven workflow. Synthetic objective
+    evaluation helpers are intentionally unavailable here to keep the API
+    explicit.
+    """
+
+    def __init__(
+        self,
+        x_init: np.ndarray,
+        y_init: np.ndarray,
+        kernel: str = "matern",
+        isotropic: bool = False,
+        acquisition_function: str = "EI",
+        n_acquire: int = 10,
+        seed: int = 42,
+        scale_x: bool = True,
+        scale_outputs: bool = True,
+        lengthscale_bounds: tuple[float, float] = (1e-2, 10.0),
+        noise_bounds: tuple[float, float] = (1e-8, 1e-1),
+        outputscale_bounds: tuple[float, float] = (1e-3, 1e3),
+        optimization_restarts: int = 3,
+        fixed_noise: float | None = None,
+        init_design: str = "random",
+        init_design_kwargs: dict | None = None,
+        **acquisition_kwargs,
+    ):
+        super().__init__(
+            x_init=x_init,
+            y_init=y_init,
+            kernel=kernel,
+            isotropic=isotropic,
+            acquisition_function=acquisition_function,
+            n_acquire=n_acquire,
+            seed=seed,
+            scale_x=scale_x,
+            scale_outputs=scale_outputs,
+            lengthscale_bounds=lengthscale_bounds,
+            noise_bounds=noise_bounds,
+            outputscale_bounds=outputscale_bounds,
+            optimization_restarts=optimization_restarts,
+            fixed_noise=fixed_noise,
+            init_design=init_design,
+            init_design_kwargs=init_design_kwargs,
+            **acquisition_kwargs,
+        )
+
+    def step(
+        self,
+        df: pd.DataFrame,
+        remaining_indices: set[int] | None = None,
+        x_grid: np.ndarray | None = None,
+        grid_shape: tuple[int, int] | None = None,
+        return_diagnostics: bool = False,
+    ) -> dict:
         if df is None:
-            x_next = self.propose_location()
-            y_next = self.evaluate_objective(x_next)
-            y_next_scalar = float(y_next[0])
+            raise ValueError("df must be provided for dataset Bayesian optimization.")
+        self.gp_model_fit()
+        gp = self.gp_model
+        if gp is None:
+            raise ValueError("GP model failed to fit.")
 
-        else:
-            if remaining_indices is None or len(remaining_indices) == 0:
-                raise ValueError(
-                    "remaining_indices must be provided and non-empty for dataset BO."
-                )
+        snapshot: dict = {}
 
-            x = df.iloc[:, :-1].to_numpy(dtype=float)
-            y = df.iloc[:, -1].to_numpy(dtype=float).reshape(-1)
+        if return_diagnostics and x_grid is not None:
+            mu, _ = gp.predict(x_grid)
 
-            remaining_list = list(remaining_indices)
-            x_remaining = x[remaining_list]
+            acq_values = self.acquisition_surface(x_grid)
 
-            acquisition_values = self.score_candidates(x_remaining)
-            next_idx_in_remaining = int(np.argmax(acquisition_values))
-            next_index = remaining_list[next_idx_in_remaining]
+            snapshot["gp_mean_max_value"] = float(np.max(mu))
+            snapshot["gp_mean_max_location"] = np.asarray(x_grid[np.argmax(mu), :])
+            snapshot["mu"] = mu.reshape(grid_shape) if grid_shape is not None else mu
+            snapshot["acq_values"] = (
+                acq_values.reshape(grid_shape) if grid_shape is not None else acq_values
+            )
 
-            x_next = x[next_index]
-            y_next_scalar = float(y[next_index])
-            snapshot["selected_index"] = next_index
+        if remaining_indices is None or len(remaining_indices) == 0:
+            raise ValueError(
+                "remaining_indices must be provided and non-empty for dataset BO."
+            )
+
+        x = df.iloc[:, :-1].to_numpy(dtype=float)
+        y = df.iloc[:, -1].to_numpy(dtype=float).reshape(-1)
+
+        remaining_list = list(remaining_indices)
+        x_remaining = x[remaining_list]
+
+        acquisition_values = self.score_candidates(x_remaining)
+        next_idx_in_remaining = int(np.argmax(acquisition_values))
+        next_index = remaining_list[next_idx_in_remaining]
+
+        x_next = x[next_index]
+        y_next_scalar = float(y[next_index])
+        snapshot["selected_index"] = next_index
 
         self._append_observation(x_next, y_next_scalar)
 
@@ -474,55 +654,35 @@ class BayesianOptimizer:
 
     def bayes_opt(
         self,
-        df: pd.DataFrame | None = None,
+        df: pd.DataFrame,
         n_init: int = 10,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        if df is not None:
-            df = df.copy()
+        df = df.copy()
 
-            x = df.iloc[:, :-1].to_numpy(dtype=float)
-            y = df.iloc[:, -1].to_numpy(dtype=float).reshape(-1)
+        x = df.iloc[:, :-1].to_numpy(dtype=float)
+        y = df.iloc[:, -1].to_numpy(dtype=float).reshape(-1)
 
-            n_total = len(df)
-            if n_init > n_total:
-                raise ValueError("n_init cannot exceed the number of rows in df.")
+        n_total = len(df)
+        if n_init > n_total:
+            raise ValueError("n_init cannot exceed the number of rows in df.")
 
-            # Only for LHD / maximin-LHD matching, not for GP training
-            x_min = x.min(axis=0)
-            x_max = x.max(axis=0)
-            x_range = np.where(x_max > x_min, x_max - x_min, 1.0)
-            x_for_init = (x - x_min) / x_range
+        # Only for LHD / maximin-LHD matching, not for GP training
+        x_min = x.min(axis=0)
+        x_max = x.max(axis=0)
+        x_range = np.where(x_max > x_min, x_max - x_min, 1.0)
+        x_for_init = (x - x_min) / x_range
 
-            initial_indices = select_initial_dataset_indices(
-                x=x_for_init,
-                n_init=n_init,
-                method=self.init_design,
-                seed=self.seed,
-                **self.init_design_kwargs,
-            )
-            remaining_indices = set(range(n_total)) - set(initial_indices)
+        initial_indices = select_initial_dataset_indices(
+            x=x_for_init,
+            n_init=n_init,
+            method=self.init_design,
+            seed=self.seed,
+            **self.init_design_kwargs,
+        )
+        remaining_indices = set(range(n_total)) - set(initial_indices)
 
-            self.x_init = x[initial_indices].copy()
-            self.y_init = y[initial_indices].copy()
-            self.x_all_data = self.x_init.copy()
-            self.y_all_data = self.y_init.copy()
-            self.x_acquired = np.empty((0, self.x_init.shape[1]), dtype=float)
-            self.y_acquired = np.empty((0,), dtype=float)
-            self.y_max_history = np.array([np.max(self.y_all_data)], dtype=float)
-
-            for _ in range(self.n_acquire):
-                if len(remaining_indices) == 0:
-                    break
-
-                snapshot = self.step(
-                    df=df,
-                    remaining_indices=remaining_indices,
-                    return_diagnostics=False,
-                )
-                remaining_indices.remove(snapshot["selected_index"])
-
-            return self.x_all_data, self.y_all_data, self.y_max_history
-
+        self.x_init = x[initial_indices].copy()
+        self.y_init = y[initial_indices].copy()
         self.x_all_data = self.x_init.copy()
         self.y_all_data = self.y_init.copy()
         self.x_acquired = np.empty((0, self.x_init.shape[1]), dtype=float)
@@ -530,14 +690,17 @@ class BayesianOptimizer:
         self.y_max_history = np.array([np.max(self.y_all_data)], dtype=float)
 
         for _ in range(self.n_acquire):
-            self.step(return_diagnostics=False)
+            if len(remaining_indices) == 0:
+                break
+
+            snapshot = self.step(
+                df=df,
+                remaining_indices=remaining_indices,
+                return_diagnostics=False,
+            )
+            remaining_indices.remove(snapshot["selected_index"])
 
         return self.x_all_data, self.y_all_data, self.y_max_history
-
-    def _clip_to_objective_bounds(self, x: np.ndarray) -> np.ndarray:
-        """Clip input points to the bounds of the objective function."""
-        bounds = self._get_objective_bounds().cpu().numpy()
-        return np.clip(np.asarray(x, dtype=float), bounds[0], bounds[1])
 
 
 def plot_acquisition_comparison(
@@ -549,13 +712,14 @@ def plot_acquisition_comparison(
     kernel: str = "rbf",
     n_iter: int = 10,
     n_init: int = 5,
-    test_data: str = "___ data",
+    test_data: str = "objective",
     beta: float = 2.0,
     plots_dir: Path = Path("plots"),
 ) -> None:
     """
-    Plot and save the best observed objective value across iterations for
-    multiple Bayesian optimization acquisition strategies.
+    Plot and save best observed value per iteration for each acquisition strategy.
+
+    The figure is saved as a timestamped PNG in ``plots_dir``.
 
     Args:
         max_output_EI: Best observed values obtained using Expected Improvement.
@@ -569,12 +733,10 @@ def plot_acquisition_comparison(
         kernel: Kernel name used in the experiment. Defaults to ``"rbf"``.
         n_iter: Number of optimization iterations. Defaults to 10.
         n_init: Number of initial samples. Defaults to 5.
-        objective_data: Name of the objective function or dataset used.
+        test_data: Name of the objective function or dataset used, included in
+            the output filename.
         beta: Exploration parameter for the UCB strategy. Defaults to 2.0.
         plots_dir: Directory where plots are saved. Defaults to "plots".
-
-    Returns:
-        None. The generated plot is saved as a PNG file.
     """
     plt.figure(figsize=(10, 6))
     plt.plot(max_output_EI, marker="o", c="blue", label="EI")
