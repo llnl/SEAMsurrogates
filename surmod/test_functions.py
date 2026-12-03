@@ -297,38 +297,6 @@ def parabola(
     )
 
 
-def scale_x(
-    x: npt.NDArray,
-    bounds: dict[str, tuple[float, float]],
-) -> np.ndarray:
-    """
-    Scale normalized input values to physical ranges.
-
-    Args:
-        x: Array of shape ``(n_samples, n_variables)`` with normalized values
-            in ``[0, 1]``.
-        bounds: Dictionary mapping variable names to ``(min, max)`` tuples. The
-            order of variables in ``x`` must match the order of keys in
-            ``bounds``.
-
-    Returns:
-        Array of shape ``(n_samples, n_variables)`` with values scaled to their
-        corresponding bounds.
-
-    Raises:
-        ValueError: If any element in ``x`` is outside the ``[0, 1]`` interval.
-    """
-    if not ((0 <= x).all() and (x <= 1).all()):
-        raise ValueError("All elements in x must be within the [0, 1] interval.")
-
-    min_vals = np.array([bounds[key][0] for key in bounds])
-    max_vals = np.array([bounds[key][1] for key in bounds])
-
-    x_scaled = x * (max_vals - min_vals) + min_vals
-
-    return x_scaled
-
-
 def get_input_bounds(test_function: str) -> list[tuple[float, float]]:
     """
     Return the physical input bounds for a test function.
