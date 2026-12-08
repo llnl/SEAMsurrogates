@@ -266,7 +266,7 @@ def main() -> None:
         y_test_plot = np.exp(y_test_plot)
         predictions_plot = np.exp(predictions_plot)
 
-    nn.plot_predictions(
+    nn.plot_test_predictions(
         torch.tensor(y_test_plot),
         torch.tensor(predictions_plot),
         test_losses[-1],

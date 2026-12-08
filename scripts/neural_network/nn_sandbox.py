@@ -578,7 +578,7 @@ def main():
                 scaler_y_train.inverse_transform(predictions_np)
             )
 
-        nn.plot_predictions(
+        nn.plot_test_predictions(
             y_test_plot,
             predictions_plot,
             test_losses[-1],

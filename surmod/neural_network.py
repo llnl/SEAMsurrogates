@@ -323,7 +323,7 @@ def plot_losses_multiplot(
     save_figure(fig, filepath)
 
 
-def plot_predictions(
+def plot_test_predictions(
     y_test: torch.Tensor,
     predictions: torch.Tensor,
     final_test_mse: float,
