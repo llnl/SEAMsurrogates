@@ -26,8 +26,8 @@ from surmod.utils import save_figure
 
 def sample_data(
     test_function: str,
-    bounds_low: float | Sequence[float] | np.ndarray,
-    bounds_high: float | Sequence[float] | np.ndarray,
+    bounds_low: Sequence[float] | np.ndarray,
+    bounds_high: Sequence[float] | np.ndarray,
     n_init: int,
     input_size: int = 2,
     init_design: str = "random",

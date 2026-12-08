@@ -316,22 +316,37 @@ def generate_initial_design(
             ``"latin_hypercube"``, or ``"maximin_lhd"``.
         **kwargs: Additional options passed to the selected method, such as
             ``jitter`` for Latin hypercube designs or simulated annealing
-            parameters for ``"maximin_lhd"``.
+            parameters for ``"maximin_lhd"``. ``return_history`` is not
+            supported here; call ``maximin_sa_lhd`` directly to get the
+            annealing diagnostics.
 
     Returns:
-        The generated design array. For ``"maximin_lhd"``, the return value
-        may be either the optimized design or a diagnostics dictionary,
-        depending on the supplied keyword arguments.
+        The generated design array of shape ``(n_samples, n_dimensions)``.
 
     Raises:
-        ValueError: If ``method`` is not supported.
+        ValueError: If ``method`` is not supported, if the bounds are not
+            one-dimensional sequences of equal length, or if
+            ``return_history`` is requested.
     """
     method = method.lower()
 
+    bounds_low = np.asarray(bounds_low, dtype=float)
+    bounds_high = np.asarray(bounds_high, dtype=float)
+    if bounds_low.ndim != 1 or bounds_low.shape != bounds_high.shape:
+        raise ValueError(
+            "bounds_low and bounds_high must be one-dimensional sequences of the "
+            f"same length, got shapes {bounds_low.shape} and {bounds_high.shape}."
+        )
+
+    if kwargs.get("return_history"):
+        raise ValueError(
+            "generate_initial_design always returns an array; call maximin_sa_lhd "
+            "directly with return_history=True to get the annealing diagnostics."
+        )
+    kwargs.pop("return_history", None)
+
     if method == "random":
         rng = np.random.default_rng(seed)
-        bounds_low = np.asarray(bounds_low, dtype=float)
-        bounds_high = np.asarray(bounds_high, dtype=float)
         return rng.uniform(bounds_low, bounds_high, size=(n_samples, len(bounds_low)))
 
     if method in {"lhd", "latin_hypercube"}:

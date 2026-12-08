@@ -91,3 +91,31 @@ def test_maximin_sa_lhd_does_not_make_the_design_worse():
 
     assert isinstance(result, dict)
     assert result["phiP_best"] <= result["critValues"][0]
+
+
+def test_generate_initial_design_rejects_return_history():
+    # The history is a dict, but this function always returns an array.
+    with pytest.raises(ValueError, match="maximin_sa_lhd"):
+        generate_initial_design(
+            [0, 0], [1, 1], 5, seed=1, method="maximin_lhd", return_history=True
+        )
+
+
+def test_generate_initial_design_ignores_return_history_false():
+    design = generate_initial_design(
+        [0, 0], [1, 1], 5, seed=1, method="maximin_lhd", it=20, return_history=False
+    )
+
+    assert design.shape == (5, 2)
+
+
+@pytest.mark.parametrize("method", ["random", "lhd", "maximin_lhd"])
+@pytest.mark.parametrize(
+    "bounds_low, bounds_high",
+    [(0.0, 1.0), ([0, 0], [1, 1, 1])],
+)
+def test_generate_initial_design_rejects_scalar_or_mismatched_bounds(
+    method, bounds_low, bounds_high
+):
+    with pytest.raises(ValueError, match="one-dimensional sequences"):
+        generate_initial_design(bounds_low, bounds_high, 5, seed=1, method=method)
