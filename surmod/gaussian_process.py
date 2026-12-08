@@ -651,8 +651,6 @@ class GPSurrogate:
         self,
         test_rmse: float,
         test_function: str,
-        scale_x: bool = False,
-        normalize_y: bool = False,
         plots_dir: Path = Path("plots"),
     ) -> None:
         """
@@ -661,8 +659,6 @@ class GPSurrogate:
         Args:
             test_rmse: Test-set RMSE displayed in the figure title.
             test_function: Name of the underlying test function.
-            scale_x: Whether input scaling was applied.
-            normalize_y: Whether output normalization was applied.
             plots_dir: Directory where plots are saved. Defaults to "plots".
         """
         if self.model is None:
@@ -721,8 +717,8 @@ class GPSurrogate:
             f"Training samples: {len(x_train_plot)}",
             f"Alpha: {alpha_like}",
             f"kernel: {self.get_fitted_kernel_label()}",
-            f"Scale_x: {scale_x}",
-            f"Normalize_y: {normalize_y}",
+            f"Scale_x: {self.scale_x}",
+            f"Normalize_y: {self.scale_outputs}",
             f"Test RMSE: {test_rmse:.5f}",
         ]
 
@@ -742,8 +738,6 @@ class GPSurrogate:
         self,
         test_rmse: float,
         test_function: str,
-        scale_x: bool = False,
-        normalize_y: bool = False,
         plots_dir: Path = Path("plots"),
     ) -> None:
         """
@@ -752,8 +746,6 @@ class GPSurrogate:
         Args:
             test_rmse: Test-set RMSE displayed in the figure title.
             test_function: Name of the underlying test function.
-            scale_x: Whether input scaling was applied.
-            normalize_y: Whether output normalization was applied.
             plots_dir: Directory where plots are saved. Defaults to "plots".
         """
         if self.model is None:
@@ -804,8 +796,8 @@ class GPSurrogate:
             f"Training samples: {len(x_train_plot)}",
             f"Alpha: {alpha_like}",
             f"kernel: {self.get_fitted_kernel_label()}",
-            f"Scale_x: {scale_x}",
-            f"Normalize_y: {normalize_y}",
+            f"Scale_x: {self.scale_x}",
+            f"Normalize_y: {self.scale_outputs}",
             f"Test RMSE: {test_rmse:.5f}",
         ]
 
