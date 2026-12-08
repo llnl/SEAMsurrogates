@@ -2,6 +2,7 @@
 Gaussian process surrogate modeling with BoTorch and GPyTorch.
 """
 
+import contextlib
 import copy
 import warnings
 from datetime import datetime
@@ -52,7 +53,9 @@ def _validate_bounds(name: str, bounds: tuple[float, float]) -> None:
         raise ValueError(f"{name} must satisfy 0 < low < high, got ({low}, {high}).")
 
 
-def _sample_log_uniform(constraint, default_range: tuple[float, float]) -> float:
+def _sample_log_uniform(
+    constraint, default_range: tuple[float, float], rng: np.random.RandomState
+) -> float:
     """
     Draw a random starting value log-uniformly within a parameter constraint.
 
@@ -65,6 +68,7 @@ def _sample_log_uniform(constraint, default_range: tuple[float, float]) -> float
         constraint: GPyTorch interval constraint with ``lower_bound`` and
             ``upper_bound``.
         default_range: Preferred ``(low, high)`` range for starting values.
+        rng: Random number generator used for the draw.
 
     Returns:
         A starting value inside the constraint's bounds.
@@ -81,7 +85,7 @@ def _sample_log_uniform(constraint, default_range: tuple[float, float]) -> float
     if start_high <= start_low or not np.isfinite(start_high):
         return start_low
 
-    return float(10 ** np.random.uniform(np.log10(start_low), np.log10(start_high)))
+    return float(10 ** rng.uniform(np.log10(start_low), np.log10(start_high)))
 
 
 def fit_gpytorch_mll_multistart(
@@ -109,10 +113,22 @@ def fit_gpytorch_mll_multistart(
         A tuple containing the best fitted model, its marginal log likelihood,
         and the corresponding loss value.
     """
-    if seed is not None:
-        torch.manual_seed(seed)
-        np.random.seed(seed)
+    # Seed an isolated generator, and scope the torch seed to this call, so fitting
+    # reproduces for a given seed without changing the caller's global random state.
+    rng = np.random.RandomState(seed)
+    with contextlib.ExitStack() as stack:
+        if seed is not None:
+            stack.enter_context(torch.random.fork_rng(devices=[]))
+            torch.manual_seed(seed)
+        return _multistart_fit(build_model_and_mll, n_restarts, rng)
 
+
+def _multistart_fit(
+    build_model_and_mll,
+    n_restarts: int,
+    rng: np.random.RandomState,
+) -> tuple[SingleTaskGP, ExactMarginalLogLikelihood, float]:
+    """Run the restarts for ``fit_gpytorch_mll_multistart`` and return the best fit."""
     best_model: SingleTaskGP | None = None
     best_mll: ExactMarginalLogLikelihood | None = None
     best_loss = float("inf")
@@ -126,19 +142,19 @@ def fit_gpytorch_mll_multistart(
             if hasattr(model.covar_module.base_kernel, "lengthscale"):
                 base_kernel: Any = model.covar_module.base_kernel
                 model.covar_module.base_kernel.lengthscale = _sample_log_uniform(
-                    base_kernel.raw_lengthscale_constraint, (1e-2, 10.0)
+                    base_kernel.raw_lengthscale_constraint, (1e-2, 10.0), rng
                 )
 
             if hasattr(model.covar_module, "outputscale"):
                 covar_module: Any = model.covar_module
                 model.covar_module.outputscale = _sample_log_uniform(
-                    covar_module.raw_outputscale_constraint, (1e-1, 10.0)
+                    covar_module.raw_outputscale_constraint, (1e-1, 10.0), rng
                 )
 
             if hasattr(model.likelihood, "noise") and not _noise_is_fixed(model):
                 noise_constraint = model.likelihood.noise_covar.raw_noise_constraint
                 model.likelihood.noise = _sample_log_uniform(
-                    noise_constraint, (1e-16, float("inf"))
+                    noise_constraint, (1e-16, float("inf")), rng
                 )
 
         abnormal = False

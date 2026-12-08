@@ -452,3 +452,16 @@ def test_compute_max_error_rejects_row_count_that_does_not_match_inputs():
 
     with pytest.raises(ValueError, match="not a multiple"):
         GPSurrogate.compute_max_error(np.zeros(6), np.zeros(6), inputs)
+
+
+def test_fit_leaves_the_global_random_state_alone(train_data):
+    x_train, y_train = train_data
+    np.random.seed(123)
+    torch.manual_seed(123)
+    expected_np = np.random.get_state()[1].copy()
+    expected_torch = torch.get_rng_state().clone()
+
+    GPSurrogate(x_train=x_train, y_train=y_train, optimization_restarts=2, seed=5).fit()
+
+    assert np.array_equal(np.random.get_state()[1], expected_np)
+    assert torch.equal(torch.get_rng_state(), expected_torch)

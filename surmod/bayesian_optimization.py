@@ -259,6 +259,16 @@ class BaseBayesianOptimizer:
         self.init_design_kwargs = init_design_kwargs or {}
         self._rng = np.random.RandomState(seed)
 
+    def _iteration_seed(self) -> int:
+        """
+        Return a seed that is fixed for this optimizer and iteration.
+
+        It depends on the optimizer seed and the number of points acquired so
+        far, so runs are reproducible while each iteration draws different random
+        restarts and acquisition samples.
+        """
+        return self.seed + len(self.y_acquired)
+
     def gp_model_fit(self) -> GPSurrogate:
         """Fit and return the Gaussian process surrogate model."""
         self.gp_model = GPSurrogate(
@@ -273,7 +283,7 @@ class BaseBayesianOptimizer:
             outputscale_bounds=self.outputscale_bounds,
             optimization_restarts=self.optimization_restarts,
             fixed_noise=self.fixed_noise,
-            seed=self.seed,
+            seed=self._iteration_seed(),
         )
         self.gp_model.fit()
         return self.gp_model
@@ -462,13 +472,17 @@ class SyntheticBayesianOptimizer(BaseBayesianOptimizer):
 
         acq_func = self._build_analytic_acquisition()
 
-        candidate, _ = optimize_acqf(
-            acq_function=acq_func,
-            bounds=bounds_t,
-            q=1,
-            num_restarts=n_restarts,
-            raw_samples=raw_samples,
-        )
+        # optimize_acqf draws from the global torch generator. Seed it for this call
+        # only, so the result is reproducible without altering the caller's state.
+        with torch.random.fork_rng(devices=[]):
+            torch.manual_seed(self._iteration_seed())
+            candidate, _ = optimize_acqf(
+                acq_function=acq_func,
+                bounds=bounds_t,
+                q=1,
+                num_restarts=n_restarts,
+                raw_samples=raw_samples,
+            )
 
         x_next = candidate.detach().cpu().numpy().reshape(-1)
         x_next = np.clip(np.asarray(x_next, dtype=np.float64), bounds[0], bounds[1])

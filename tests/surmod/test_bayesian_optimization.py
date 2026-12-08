@@ -154,3 +154,44 @@ def test_padded_y_limits_contain_all_values_with_proportional_padding(values):
 @pytest.mark.parametrize("values", [np.array([2.0, 2.0]), np.array([1.0, np.inf])])
 def test_padded_y_limits_defers_to_matplotlib_without_a_finite_range(values):
     assert bo._padded_y_limits(values) is None
+
+
+def test_bayesian_optimization_leaves_the_global_random_state_alone():
+    x_init, y_init = _initial_data()
+    optimizer = bo.SyntheticBayesianOptimizer(
+        test_function="branin",
+        x_init=x_init,
+        y_init=y_init,
+        n_acquire=2,
+        optimization_restarts=2,
+        seed=42,
+    )
+    np.random.seed(123)
+    torch.manual_seed(123)
+    expected_np = np.random.get_state()[1].copy()
+    expected_torch = torch.get_rng_state().clone()
+
+    optimizer.bayes_opt()
+
+    assert np.array_equal(np.random.get_state()[1], expected_np)
+    assert torch.equal(torch.get_rng_state(), expected_torch)
+
+
+def test_each_iteration_uses_a_different_seed_but_runs_repeat():
+    x_init, y_init = _initial_data()
+    optimizer = bo.SyntheticBayesianOptimizer(
+        test_function="branin",
+        x_init=x_init,
+        y_init=y_init,
+        n_acquire=3,
+        optimization_restarts=2,
+        seed=42,
+    )
+
+    seeds = []
+    for _ in range(3):
+        seeds.append(optimizer._iteration_seed())
+        optimizer.step()
+
+    assert len(set(seeds)) == 3
+    assert seeds[0] == 42

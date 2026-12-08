@@ -151,9 +151,6 @@ def train(
     # Create a seeded random number generator for reproducibility
     generator = torch.Generator().manual_seed(seed)
 
-    # Also seed global RNG for weight initialization
-    torch.manual_seed(seed)
-
     # Specify fixed output and input sizes
     input_size = x_train.shape[1]
     output_size = 1
@@ -164,10 +161,17 @@ def train(
         dataset, batch_size=batch_size, shuffle=True, generator=generator
     )
 
-    # Initialize the neural network
-    model = NeuralNet(
-        input_size, hidden_sizes, output_size, initialize_weights_normal, activation
-    )
+    # Initialize the neural network. Weights are drawn from the global generator, so
+    # seed it only for this block and leave the caller's random state untouched.
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(seed)
+        model = NeuralNet(
+            input_size,
+            hidden_sizes,
+            output_size,
+            initialize_weights_normal,
+            activation,
+        )
 
     # Define the loss function and optimizer
     criterion = nn.MSELoss()

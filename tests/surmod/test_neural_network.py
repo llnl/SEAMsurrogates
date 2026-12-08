@@ -2,7 +2,7 @@ import pytest
 import torch
 from torch import nn
 
-from surmod.neural_network import NeuralNet
+from surmod.neural_network import NeuralNet, train
 
 
 def _layer_types(model: NeuralNet) -> list[type]:
@@ -87,3 +87,49 @@ def test_neural_net_without_hidden_layers_is_linear():
 
     assert fit_error(y_linear) < 1e-4
     assert fit_error(y_nonlinear) > 1e-2
+
+
+def test_train_leaves_the_global_random_state_alone():
+    x = torch.linspace(-1, 1, 20).reshape(-1, 1)
+    y = 2.0 * x.reshape(-1)
+    torch.manual_seed(123)
+    expected = torch.get_rng_state().clone()
+
+    train(
+        x_train=x,
+        y_train=y,
+        x_test=x,
+        y_test=y,
+        hidden_sizes=[4],
+        n_epochs=2,
+        learning_rate=0.01,
+        batch_size=5,
+        seed=7,
+        initialize_weights_normal=False,
+    )
+
+    assert torch.equal(torch.get_rng_state(), expected)
+
+
+def test_train_is_reproducible_for_a_given_seed():
+    x = torch.linspace(-1, 1, 20).reshape(-1, 1)
+    y = 2.0 * x.reshape(-1)
+    kwargs = {
+        "x_train": x,
+        "y_train": y,
+        "x_test": x,
+        "y_test": y,
+        "hidden_sizes": [4],
+        "n_epochs": 3,
+        "learning_rate": 0.01,
+        "batch_size": 5,
+        "seed": 7,
+        "initialize_weights_normal": True,
+    }
+
+    torch.manual_seed(1)
+    first = train(**kwargs)[1]
+    torch.manual_seed(2)
+    second = train(**kwargs)[1]
+
+    assert first == second
