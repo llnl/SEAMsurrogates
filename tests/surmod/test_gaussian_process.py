@@ -465,3 +465,72 @@ def test_fit_leaves_the_global_random_state_alone(train_data):
 
     assert np.array_equal(np.random.get_state()[1], expected_np)
     assert torch.equal(torch.get_rng_state(), expected_torch)
+
+
+def _coverage_from_plot(monkeypatch, gp, **plot_kwargs):
+    """Run plot_test_predictions and return the coverage the plot would show."""
+    captured = {}
+
+    def fake_parity_plot(**kwargs):
+        observed = np.asarray(kwargs["observed_values"])
+        predicted = np.asarray(kwargs["predicted_values"])
+        if kwargs.get("interval_bounds") is not None:
+            lower, upper = (np.asarray(b) for b in kwargs["interval_bounds"])
+        else:
+            half_width = 1.96 * np.asarray(kwargs["uncertainty"])
+            lower, upper = predicted - half_width, predicted + half_width
+        captured["coverage"] = float(np.mean((observed >= lower) & (observed <= upper)))
+
+    monkeypatch.setattr("surmod.gaussian_process.save_parity_plot", fake_parity_plot)
+    gp.plot_test_predictions("unit_test_plot", **plot_kwargs)
+    return captured["coverage"]
+
+
+def test_logged_and_plotted_coverage_agree(train_data, test_data, monkeypatch):
+    # Use noisy targets so the nugget changes the intervals.
+    x_train, y_train = train_data
+    x_test, y_test = test_data
+    rng = np.random.default_rng(0)
+    gp = GPSurrogate(
+        x_train=x_train,
+        y_train=y_train + rng.normal(scale=0.2, size=y_train.shape),
+        x_test=x_test,
+        y_test=y_test + rng.normal(scale=0.2, size=y_test.shape),
+        optimization_restarts=2,
+        seed=0,
+    )
+    gp.fit()
+
+    assert _coverage_from_plot(monkeypatch, gp) == pytest.approx(
+        gp.evaluate()["coverage"]
+    )
+
+
+def test_evaluate_intervals_include_the_nugget_by_default(surrogate):
+    with_nugget = surrogate.evaluate()
+    without_nugget = surrogate.evaluate(include_nugget=False)
+
+    assert np.all(with_nugget["std"] >= without_nugget["std"])
+    assert np.any(with_nugget["std"] > without_nugget["std"])
+
+
+def test_plot_back_transforms_log_outputs_and_keeps_coverage(
+    train_data, test_data, monkeypatch
+):
+    x_train, y_train = train_data
+    x_test, y_test = test_data
+    gp = GPSurrogate(
+        x_train=x_train,
+        y_train=np.log(y_train + 2.0),
+        x_test=x_test,
+        y_test=np.log(y_test + 2.0),
+        optimization_restarts=1,
+        seed=0,
+    )
+    gp.fit()
+
+    # exp is increasing, so back-transforming the intervals must not change which
+    # test points they contain.
+    assert _coverage_from_plot(
+        monkeypatch, gp, inverse_transform=np.exp
+    ) == pytest.approx(gp.evaluate()["coverage"])

@@ -5,6 +5,7 @@ Gaussian process surrogate modeling with BoTorch and GPyTorch.
 import contextlib
 import copy
 import warnings
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -482,11 +483,18 @@ class GPSurrogate:
 
         return mean, std
 
-    def evaluate(self, include_nugget: bool = False) -> dict[str, Any]:
+    def evaluate(self, include_nugget: bool = True) -> dict[str, Any]:
         """
         Evaluate the GP model on the stored test dataset.
 
-        Computes MSE, RMSE, and 95 percent interval coverage.
+        Computes MSE, RMSE, and 95 percent interval coverage. Test targets are
+        observations, so by default the intervals include the observation noise
+        (nugget). This is the same setting ``plot_test_predictions`` uses, so
+        logged and plotted coverage agree.
+
+        Args:
+            include_nugget: If ``True``, include observation noise in the
+                predictive intervals used for coverage.
 
         Returns:
             Dictionary of evaluation metrics and predictions.
@@ -637,6 +645,7 @@ class GPSurrogate:
         self,
         dataset: str,
         plots_dir: Path = Path("plots"),
+        inverse_transform: Callable[[NDArray], NDArray] | None = None,
     ) -> None:
         """
         Plot observed versus predicted test values with 95 percent intervals.
@@ -644,22 +653,42 @@ class GPSurrogate:
         Args:
             dataset: Dataset name used in the plot title and filename.
             plots_dir: Directory where plots are saved. Defaults to "plots".
+            inverse_transform: Optional increasing function that maps values from
+                the units the model was trained in back to the units to plot, for
+                example ``np.exp`` when the outputs were log-transformed. It is
+                applied to the observed values, the predictions, and the interval
+                bounds, so the plot matches metrics reported in those units.
         """
         if self.x_test is None or self.y_test is None:
             raise ValueError("x_test and y_test must be provided for plotting.")
 
-        results = self.evaluate(include_nugget=True)
+        results = self.evaluate()
         prediction_mean = results["mean"]
         std_dev = results["std"]
         observed = self.y_test.squeeze(-1).cpu().numpy()
 
         timestamp = datetime.now().strftime("%m%d_%H%M%S")
         path_to_plot = plots_dir / f"{dataset}_test_predictions_{timestamp}.png"
+        title = dataset.replace("_", " ").capitalize()
+
+        if inverse_transform is None:
+            save_parity_plot(
+                observed_values=observed,
+                predicted_values=prediction_mean,
+                uncertainty=std_dev,
+                title=title,
+                output_path=path_to_plot,
+            )
+            return
+
         save_parity_plot(
-            observed_values=observed,
-            predicted_values=prediction_mean,
-            uncertainty=std_dev,
-            title=dataset.replace("_", " ").capitalize(),
+            observed_values=inverse_transform(observed),
+            predicted_values=inverse_transform(prediction_mean),
+            interval_bounds=(
+                inverse_transform(prediction_mean - 1.96 * std_dev),
+                inverse_transform(prediction_mean + 1.96 * std_dev),
+            ),
+            title=title,
             output_path=path_to_plot,
         )
 

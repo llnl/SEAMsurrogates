@@ -42,6 +42,7 @@ def save_parity_plot(
     output_path: Path,
     uncertainty: np.ndarray | None = None,
     title: str | None = None,
+    interval_bounds: tuple[np.ndarray, np.ndarray] | None = None,
 ) -> None:
     """
     Save a parity plot comparing observed and predicted values.
@@ -50,9 +51,17 @@ def save_parity_plot(
         observed_values: Observed target values.
         predicted_values: Predicted target values.
         output_path: Location where the plot image will be written.
-        uncertainty: Optional predictive standard deviations for 95 percent
-            intervals.
+        uncertainty: Optional predictive standard deviations for symmetric 95
+            percent intervals.
         title: Optional figure title.
+        interval_bounds: Optional ``(lower, upper)`` interval bounds for each
+            prediction, for intervals that are not symmetric about the
+            prediction (for example after a back-transform). Cannot be combined
+            with ``uncertainty``.
+
+    Raises:
+        ValueError: If the array shapes do not match, or if both ``uncertainty``
+            and ``interval_bounds`` are given.
     """
     observed = np.asarray(observed_values).reshape(-1)
     predicted = np.asarray(predicted_values).reshape(-1)
@@ -62,23 +71,32 @@ def save_parity_plot(
             "observed_values and predicted_values must have matching shapes."
         )
 
+    if uncertainty is not None and interval_bounds is not None:
+        raise ValueError("Pass either uncertainty or interval_bounds, not both.")
+
     metric_lines = [f"RMSE: {np.sqrt(np.mean(np.square(observed - predicted))):.5f}"]
-    interval_half_width = None
+    lower_bounds = upper_bounds = None
 
     if uncertainty is not None:
         std_dev = np.asarray(uncertainty).reshape(-1)
         if std_dev.shape != observed.shape:
             raise ValueError("uncertainty must have the same shape as observed_values.")
-        interval_half_width = 1.96 * std_dev
-        lower_bounds = predicted - interval_half_width
-        upper_bounds = predicted + interval_half_width
+        lower_bounds = predicted - 1.96 * std_dev
+        upper_bounds = predicted + 1.96 * std_dev
+    elif interval_bounds is not None:
+        lower_bounds = np.asarray(interval_bounds[0]).reshape(-1)
+        upper_bounds = np.asarray(interval_bounds[1]).reshape(-1)
+        if lower_bounds.shape != observed.shape or upper_bounds.shape != observed.shape:
+            raise ValueError("interval_bounds must have the same shape as observed.")
+
+    if lower_bounds is not None and upper_bounds is not None:
         coverage = np.mean((observed >= lower_bounds) & (observed <= upper_bounds))
         metric_lines.append(f"Coverage: {coverage:.2%}")
 
     plt.style.use("seaborn-v0_8-whitegrid")
     fig, ax = plt.subplots(figsize=(8, 8))
 
-    if interval_half_width is None:
+    if lower_bounds is None or upper_bounds is None:
         ax.scatter(observed, predicted, color="blue", alpha=0.7)
         lower_extent = predicted
         upper_extent = predicted
@@ -86,14 +104,14 @@ def save_parity_plot(
         ax.errorbar(
             observed,
             predicted,
-            yerr=interval_half_width,
+            yerr=np.vstack([predicted - lower_bounds, upper_bounds - predicted]),
             fmt="o",
             capsize=5,
             color="blue",
             alpha=0.7,
         )
-        lower_extent = predicted - interval_half_width
-        upper_extent = predicted + interval_half_width
+        lower_extent = lower_bounds
+        upper_extent = upper_bounds
 
     min_value = min(observed.min(), lower_extent.min())
     max_value = max(observed.max(), upper_extent.max())

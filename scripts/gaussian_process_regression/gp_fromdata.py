@@ -213,12 +213,11 @@ def main():
 
     # Predict on train/test
     pred_train_mean, _pred_train_std = gp.predict(x_train)
-    pred_test_mean, pred_test_std = gp.predict(x_test)
+    pred_test_mean, _pred_test_std = gp.predict(x_test)
 
-    # Save log-space predictions for CI calculation if needed
-    if log_y:
-        pred_test_mean_log = pred_test_mean.copy()
-        pred_test_std_log = pred_test_std.copy()
+    # The intervals are computed in the units the GP was trained in. exp is
+    # increasing, so coverage is the same after back-transforming the log outputs.
+    coverage = gp.evaluate()["coverage"]
 
     # Back-transform predictions and actuals if log transform was applied
     if log_y:
@@ -241,19 +240,6 @@ def main():
     test_max_abserr, test_max_input = gp.compute_max_error(
         pred_test_mean, y_test, x_test
     )
-
-    # 95% confidence interval coverage on test data
-    if log_y:
-        # Compute CI in log space, then transform bounds
-        lower_log = pred_test_mean_log - 1.96 * pred_test_std_log
-        upper_log = pred_test_mean_log + 1.96 * pred_test_std_log
-        lower = np.exp(lower_log)
-        upper = np.exp(upper_log)
-        coverage = np.mean((y_test >= lower) & (y_test <= upper))
-    else:
-        lower = pred_test_mean - 1.96 * pred_test_std
-        upper = pred_test_mean + 1.96 * pred_test_std
-        coverage = np.mean((y_test >= lower) & (y_test <= upper))
 
     timestamp = datetime.now().strftime("%m%d_%H%M%S")
     log_lines = [
@@ -288,7 +274,11 @@ def main():
         path_to_log=results_dir / f"{dataset}.txt",
     )
 
-    gp.plot_test_predictions(dataset=dataset, plots_dir=plots_dir)
+    gp.plot_test_predictions(
+        dataset=dataset,
+        plots_dir=plots_dir,
+        inverse_transform=np.exp if log_y else None,
+    )
 
 
 if __name__ == "__main__":

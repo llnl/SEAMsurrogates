@@ -22,7 +22,6 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-import numpy as np
 from sklearn.metrics import mean_absolute_error, root_mean_squared_error
 
 from surmod.gaussian_process import GPSurrogate
@@ -180,7 +179,7 @@ def main():
     elapsed_time = time.perf_counter() - start_time
 
     pred_train_mean, _pred_train_std = gp.predict(x_train)
-    pred_test_mean, pred_test_std = gp.predict(x_test)
+    pred_test_mean, _pred_test_std = gp.predict(x_test)
 
     train_mae = mean_absolute_error(y_train, pred_train_mean)
     test_mae = mean_absolute_error(y_test, pred_test_mean)
@@ -195,9 +194,7 @@ def main():
         pred_test_mean, y_test, x_test
     )
     fitted_params = gp.get_fitted_parameters()
-    lower = pred_test_mean - 1.96 * pred_test_std
-    upper = pred_test_mean + 1.96 * pred_test_std
-    coverage = np.mean((y_test >= lower) & (y_test <= upper))
+    coverage = gp.evaluate()["coverage"]
 
     timestamp = datetime.now().strftime("%m%d_%H%M%S")
     log_lines = [
