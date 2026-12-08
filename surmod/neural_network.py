@@ -342,13 +342,17 @@ def plot_losses_multiplot(
         learning_rates: Learning rates corresponding to the subplot columns.
         hid_dims: Hidden dimensions corresponding to the subplot rows.
         fig: Figure containing the axes.
-        axs: 2D grid of Matplotlib axes used for plotting.
+        axs: Grid of Matplotlib axes with one row per hidden dimension and one
+            column per learning rate. Create it with ``squeeze=False`` so a sweep
+            with a single row or column is still a 2D grid.
         dataset: Dataset name used in the saved filename.
         plots_dir: Directory where plots are saved. Defaults to "plots".
     """
+    axs = np.asarray(axs, dtype=object).reshape(len(hid_dims), len(learning_rates))
+
     for i, hid_sz in enumerate(hid_dims):
         for j, lr in enumerate(learning_rates):
-            ax = axs[i][j]
+            ax = axs[i, j]
             history = results[(hid_sz, lr)]
             train_losses = history.train_losses
             test_losses = history.test_losses

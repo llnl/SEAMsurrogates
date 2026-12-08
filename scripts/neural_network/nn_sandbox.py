@@ -456,6 +456,7 @@ def main():
             len(multi_hidden_sizes),
             len(multi_learning_rates),
             figsize=(15, 15),
+            squeeze=False,
         )
         fig.suptitle(f"Training and Testing Losses - {test_function}", fontsize=16)
 

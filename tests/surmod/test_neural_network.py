@@ -1,8 +1,18 @@
+import matplotlib
+
+matplotlib.use("Agg")
+
+import matplotlib.pyplot as plt
 import pytest
 import torch
 from torch import nn
 
-from surmod.neural_network import NeuralNet, train
+from surmod.neural_network import (
+    NeuralNet,
+    TrainingRunHistory,
+    plot_losses_multiplot,
+    train,
+)
 
 
 def _layer_types(model: NeuralNet) -> list[type]:
@@ -133,3 +143,20 @@ def test_train_is_reproducible_for_a_given_seed():
     second = train(**kwargs)[1]
 
     assert first == second
+
+
+@pytest.mark.parametrize(
+    "hid_dims, learning_rates",
+    [([8], [1e-3]), ([8], [1e-3, 1e-4]), ([8, 12], [1e-3]), ([8, 12], [1e-3, 1e-4])],
+)
+@pytest.mark.parametrize("squeeze", [True, False])
+def test_plot_losses_multiplot_handles_any_grid_shape(
+    hid_dims, learning_rates, squeeze, tmp_path
+):
+    history = TrainingRunHistory(train_losses=[1.0, 0.5], test_losses=[1.2, 0.7])
+    results = {(h, lr): history for h in hid_dims for lr in learning_rates}
+    fig, axs = plt.subplots(len(hid_dims), len(learning_rates), squeeze=squeeze)
+
+    plot_losses_multiplot(results, learning_rates, hid_dims, fig, axs, "demo", tmp_path)
+
+    assert len(list(tmp_path.glob("multi_loss_vs_epoch_demo_*.png"))) == 1
