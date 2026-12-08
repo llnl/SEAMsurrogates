@@ -132,7 +132,7 @@ def parse_arguments() -> argparse.Namespace:
         "--normalize-y",
         action="store_true",
         default=False,
-        help="Standardize outputs (maps to GPSurrogate.scale_outputs).",
+        help="Standardize outputs to zero mean and unit variance using training data.",
     )
     bo_options.add_argument(
         "--fixed-nugget",

@@ -112,7 +112,7 @@ def parse_arguments():
         "-ny",
         "--normalize-y",
         action="store_true",
-        help="Standardize outputs (maps to GPSurrogate.scale_outputs).",
+        help="Standardize outputs to zero mean and unit variance using training data.",
     )
 
     gp_options.add_argument(
