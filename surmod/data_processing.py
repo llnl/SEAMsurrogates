@@ -120,18 +120,19 @@ def nearest_unique_rows(x: np.ndarray, targets: np.ndarray) -> np.ndarray:
 
 def split_data(
     df: pd.DataFrame,
-    LHD: bool = False,
+    method: str = "random",
     n_train: int = 100,
     seed: int = 42,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """
-    Split data into train and test sets using either Latin Hypercube Design
-    (LHD) or random split.
+    Split data into train and test sets using a random split or a Latin
+    hypercube design.
 
     Args:
         df: Input DataFrame where the last column is the output.
-        LHD: If True, use Latin Hypercube Design for selecting training
-            samples; if False, use random split.
+        method: How to choose the training rows. ``"random"`` picks them at random;
+            ``"lhd"`` picks the rows closest to a Latin hypercube design. These
+            are the same names ``init_design`` uses for Bayesian optimization.
         n_train: Number of training samples to select. Must leave at least one
             row for the test set.
         seed: Random seed for reproducibility.
@@ -143,14 +144,18 @@ def split_data(
         y_test: Testing labels array (1D).
 
     Raises:
-        ValueError: If n_train is less than 1 or is not smaller than the total
-            number of samples in df (the test set cannot be empty).
+        ValueError: If ``method`` is not ``"random"`` or ``"lhd"``, if n_train is
+            less than 1, or if it is not smaller than the total number of samples
+            in df (the test set cannot be empty).
     """
     # Split the data into features (x) and labels (y)
     data = df.to_numpy()
     x = data[:, :-1]
     y = data[:, -1]
     n_total, k = x.shape
+
+    if method not in ("random", "lhd"):
+        raise ValueError(f"method must be 'random' or 'lhd', got {method!r}.")
 
     if n_train < 1:
         raise ValueError(f"n_train must be at least 1, got {n_train}.")
@@ -163,7 +168,7 @@ def split_data(
             "so the test set is not empty."
         )
 
-    if LHD:
+    if method == "lhd":
         logger.info(
             "Using n_train closest points to Latin Hypercube Design for "
             "training points.\n"

@@ -27,7 +27,7 @@ def test_split_data_lhd_returns_exactly_n_train_unique_points(n_rows, n_train):
     df = _make_df(n_rows)
 
     x_train, x_test, y_train, y_test = split_data(
-        df, LHD=True, n_train=n_train, seed=42
+        df, method="lhd", n_train=n_train, seed=42
     )
 
     assert x_train.shape[0] == n_train
@@ -44,7 +44,7 @@ def test_split_data_lhd_returns_exactly_n_train_unique_points(n_rows, n_train):
 def test_split_data_lhd_keeps_inputs_paired_with_outputs():
     df = _make_df(100)
 
-    x_train, x_test, y_train, y_test = split_data(df, LHD=True, n_train=80, seed=1)
+    x_train, x_test, y_train, y_test = split_data(df, method="lhd", n_train=80, seed=1)
 
     # y was built as the row sum of x, so any mismatched pairing would show up.
     np.testing.assert_allclose(y_train, x_train.sum(axis=1))
@@ -54,8 +54,8 @@ def test_split_data_lhd_keeps_inputs_paired_with_outputs():
 def test_split_data_lhd_is_reproducible_for_a_given_seed():
     df = _make_df(150)
 
-    first = split_data(df, LHD=True, n_train=30, seed=7)[0]
-    second = split_data(df, LHD=True, n_train=30, seed=7)[0]
+    first = split_data(df, method="lhd", n_train=30, seed=7)[0]
+    second = split_data(df, method="lhd", n_train=30, seed=7)[0]
 
     np.testing.assert_array_equal(first, second)
 
@@ -64,13 +64,13 @@ def test_split_data_rejects_n_train_larger_than_dataset():
     df = _make_df(20)
 
     with pytest.raises(ValueError, match="n_train must be smaller"):
-        split_data(df, LHD=True, n_train=21, seed=42)
+        split_data(df, method="lhd", n_train=21, seed=42)
 
 
 def test_split_data_random_split_returns_exactly_n_train_points():
     df = _make_df(100)
 
-    x_train, x_test, _, _ = split_data(df, LHD=False, n_train=70, seed=42)
+    x_train, x_test, _, _ = split_data(df, method="random", n_train=70, seed=42)
 
     assert x_train.shape[0] == 70
     assert x_test.shape[0] == 30
@@ -85,7 +85,7 @@ def test_split_data_lhd_matches_targets_evenly_across_input_scales():
     x[:, 1] *= 1e5
     df = pd.DataFrame(np.column_stack([x, x.sum(axis=1)]), columns=list("abcy"))
 
-    x_train = split_data(df, LHD=True, n_train=n_train, seed=seed)[0]
+    x_train = split_data(df, method="lhd", n_train=n_train, seed=seed)[0]
 
     x_min, x_range = x.min(axis=0), np.ptp(x, axis=0)
     targets = qmc.LatinHypercube(d=3, seed=seed).random(n=n_train)  # type: ignore
@@ -99,7 +99,7 @@ def test_split_data_lhd_handles_constant_input_column():
     df = _make_df(100)
     df["x1"] = 5.0
 
-    x_train, x_test, _, _ = split_data(df, LHD=True, n_train=30, seed=42)
+    x_train, x_test, _, _ = split_data(df, method="lhd", n_train=30, seed=42)
 
     assert x_train.shape[0] == 30
     assert x_train.shape[0] + x_test.shape[0] == 100
@@ -111,13 +111,13 @@ def test_split_data_rejects_an_empty_test_set(lhd, n_train):
     df = _make_df(30)
 
     with pytest.raises(ValueError, match="test set is not empty"):
-        split_data(df, LHD=lhd, n_train=n_train, seed=3)
+        split_data(df, method="lhd" if lhd else "random", n_train=n_train, seed=3)
 
 
 def test_split_data_random_split_still_leaves_a_test_set_below_the_total():
     df = _make_df(30)
 
-    x_train, x_test, _, _ = split_data(df, LHD=False, n_train=29, seed=1)
+    x_train, x_test, _, _ = split_data(df, method="random", n_train=29, seed=1)
 
     assert x_train.shape[0] == 29
     assert x_test.shape[0] == 1
@@ -129,14 +129,16 @@ def test_split_data_rejects_n_train_below_one(lhd, n_train):
     df = _make_df(20)
 
     with pytest.raises(ValueError, match="n_train must be at least 1"):
-        split_data(df, LHD=lhd, n_train=n_train, seed=42)
+        split_data(df, method="lhd" if lhd else "random", n_train=n_train, seed=42)
 
 
 @pytest.mark.parametrize("lhd", [False, True])
 def test_split_data_accepts_a_single_training_point(lhd):
     df = _make_df(20)
 
-    x_train, x_test, _, _ = split_data(df, LHD=lhd, n_train=1, seed=42)
+    x_train, x_test, _, _ = split_data(
+        df, method="lhd" if lhd else "random", n_train=1, seed=42
+    )
 
     assert x_train.shape[0] == 1
     assert x_test.shape[0] == 19
@@ -178,7 +180,13 @@ def test_split_data_reports_shapes_through_logging_not_print(caplog, capsys):
     import logging
 
     with caplog.at_level(logging.INFO, logger="surmod.data_processing"):
-        split_data(_make_df(30), LHD=False, n_train=10, seed=0)
+        split_data(_make_df(30), method="random", n_train=10, seed=0)
 
     assert "x_train shape" in caplog.text
     assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize("method", ["LHD", "lhd ", "maximin_lhd", "", True])
+def test_split_data_rejects_an_unknown_method(method):
+    with pytest.raises(ValueError, match="method must be 'random' or 'lhd'"):
+        split_data(_make_df(20), method=method, n_train=5, seed=0)

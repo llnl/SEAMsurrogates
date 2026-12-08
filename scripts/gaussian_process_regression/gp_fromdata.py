@@ -179,7 +179,7 @@ def main():
     # Load and split data
     df = data_processing.load_data(dataset=dataset, n_samples=n_samples, random=False)
     x_train, x_test, y_train, y_test = data_processing.split_data(
-        df=df, LHD=use_lhd, n_train=n_train, seed=seed
+        df=df, method="lhd" if use_lhd else "random", n_train=n_train, seed=seed
     )
 
     # Apply log transform to outputs if requested

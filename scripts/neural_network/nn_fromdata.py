@@ -176,7 +176,7 @@ def main() -> None:
     )
     print("Data subset shape:", df.shape)
     x_train, x_test, y_train, y_test = data_processing.split_data(
-        df, LHD=lhd, n_train=n_train, seed=seed
+        df, method="lhd" if lhd else "random", n_train=n_train, seed=seed
     )
 
     # Apply log transform to outputs if requested
