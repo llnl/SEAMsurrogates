@@ -341,6 +341,7 @@ class GPSurrogate:
         self.scale_outputs: bool = scale_outputs
         self.optimization_restarts: int = optimization_restarts
         self.seed: int = seed
+        self.is_fitted: bool = False
         self.model: SingleTaskGP | None = None
         self.mll: ExactMarginalLogLikelihood | None = None
         _validate_bounds("lengthscale_bounds", lengthscale_bounds)
@@ -398,6 +399,16 @@ class GPSurrogate:
             outputscale_constraint=outputscale_constraint,
         )
 
+    def _warn_if_unfitted(self) -> None:
+        """Warn that the model still has its initial, unoptimized hyperparameters."""
+        if not self.is_fitted:
+            warnings.warn(
+                "The GP has not been fit, so its predictions use the initial "
+                "hyperparameters. Call fit() first.",
+                UserWarning,
+                stacklevel=3,
+            )
+
     def _build_fresh_model_and_mll(self):
         self._build_model()
         return self.model, self.mll
@@ -454,6 +465,7 @@ class GPSurrogate:
 
         self.model = best_model
         self.mll = best_mll
+        self.is_fitted = True
         logger.info("best loss: %.6f", best_loss)
         self.model.eval()
         self.mll.eval()
@@ -474,9 +486,13 @@ class GPSurrogate:
 
         Returns:
             A tuple ``(mean, std)`` of NumPy arrays.
+
+        Warns:
+            UserWarning: If ``fit()`` has not been called.
         """
         if self.model is None:
             raise ValueError("Model has not been built.")
+        self._warn_if_unfitted()
 
         if x is None:
             if self.x_test is None:
@@ -605,6 +621,7 @@ class GPSurrogate:
         """
         if self.model is None:
             raise ValueError("Model has not been built.")
+        self._warn_if_unfitted()
 
         if x is None:
             if self.x_test is None:
@@ -638,6 +655,7 @@ class GPSurrogate:
         """
         if self.model is None:
             raise ValueError("Model has not been built.")
+        self._warn_if_unfitted()
 
         x_tensor = torch.as_tensor(x, dtype=torch.float64, device=self.x_train.device)
         x_tensor = x_tensor.clone().detach().requires_grad_(True)

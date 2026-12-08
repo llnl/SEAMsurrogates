@@ -38,8 +38,7 @@ def surrogate(train_data, test_data):
         kernel="rbf",
         optimization_restarts=1,
     )
-    gp.model.eval()
-    gp.mll.eval()
+    gp.fit()
     return gp
 
 
@@ -110,6 +109,7 @@ def test_predict_with_explicit_x_tensor(surrogate):
     assert std.shape == (2,)
 
 
+@pytest.mark.filterwarnings("ignore:The GP has not been fit")
 def test_predict_raises_without_any_inputs(train_data):
     x_train, y_train = train_data
     gp = GPSurrogate(x_train=x_train, y_train=y_train)
@@ -163,6 +163,7 @@ def test_sample_posterior_uses_x_test(surrogate):
     assert samples.shape == (2, 4)
 
 
+@pytest.mark.filterwarnings("ignore:The GP has not been fit")
 def test_sample_posterior_raises_without_inputs(train_data):
     x_train, y_train = train_data
     gp = GPSurrogate(x_train=x_train, y_train=y_train)
@@ -571,3 +572,31 @@ def test_gp_fit_without_a_seed_is_reproducible_and_uses_the_default_seed(train_d
 
     assert first == second
     assert first == fitted_lengthscale(seed=42)
+
+
+def test_unfitted_gp_is_not_marked_fitted(train_data):
+    x_train, y_train = train_data
+
+    assert not GPSurrogate(x_train=x_train, y_train=y_train).is_fitted
+
+
+@pytest.mark.parametrize(
+    "method", ["predict", "sample_posterior", "posterior_gradient"]
+)
+def test_using_an_unfitted_gp_warns(train_data, method):
+    x_train, y_train = train_data
+    gp = GPSurrogate(x_train=x_train, y_train=y_train)
+
+    with pytest.warns(UserWarning, match="has not been fit"):
+        getattr(gp, method)(x_train)
+
+
+@pytest.mark.parametrize(
+    "method", ["predict", "sample_posterior", "posterior_gradient"]
+)
+def test_using_a_fitted_gp_does_not_warn(surrogate, method, recwarn):
+    assert surrogate.is_fitted
+
+    getattr(surrogate, method)(np.array([[0.25], [0.75]]))
+
+    assert not [w for w in recwarn if "has not been fit" in str(w.message)]
