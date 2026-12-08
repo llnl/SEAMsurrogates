@@ -724,6 +724,31 @@ class DatasetBayesianOptimizer(BaseBayesianOptimizer):
         return self.x_all_data, self.y_all_data, self.y_max_history
 
 
+def _padded_y_limits(
+    values: np.ndarray, pad_fraction: float = 0.05
+) -> tuple[float, float] | None:
+    """
+    Return y-axis limits that show all values with padding on both sides.
+
+    The padding is a fraction of the data range, so it works for negative values
+    and for values that are large compared with their spread.
+
+    Args:
+        values: Values to be shown on the axis.
+        pad_fraction: Padding on each side, as a fraction of ``max - min``.
+
+    Returns:
+        ``(lower, upper)`` limits, or ``None`` if the values are not finite or
+        have no spread, in which case matplotlib's automatic limits are fine.
+    """
+    y_min = float(np.min(values))
+    y_max = float(np.max(values))
+    if not (np.isfinite(y_min) and np.isfinite(y_max)) or y_min == y_max:
+        return None
+    pad = pad_fraction * (y_max - y_min)
+    return y_min - pad, y_max + pad
+
+
 def plot_acquisition_comparison(
     max_output_EI: np.ndarray,
     max_output_PI: np.ndarray,
@@ -770,18 +795,18 @@ def plot_acquisition_comparison(
     plt.xlabel("Iteration")
     plt.ylabel("Best Observed Value")
 
-    all_outputs = [
-        max_output_EI,
-        max_output_PI,
-        max_output_UCB,
-        max_output_PV,
-        max_output_random,
-    ]
-    y_min = np.min(all_outputs)
-    y_max = np.max(all_outputs)
-
-    if np.isfinite(y_min) and np.isfinite(y_max) and y_min != y_max:
-        plt.ylim(0.95 * y_min, 1.05 * y_max)
+    all_outputs = np.concatenate(
+        [
+            np.ravel(max_output_EI),
+            np.ravel(max_output_PI),
+            np.ravel(max_output_UCB),
+            np.ravel(max_output_PV),
+            np.ravel(max_output_random),
+        ]
+    )
+    y_limits = _padded_y_limits(all_outputs)
+    if y_limits is not None:
+        plt.ylim(*y_limits)
 
     plt.legend()
     plt.grid()

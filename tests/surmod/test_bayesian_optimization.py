@@ -129,3 +129,28 @@ def test_random_baseline_does_not_fit_a_gp_unless_diagnostics_are_requested():
     grid = np.array([[0.0, 5.0], [1.0, 6.0]])
     optimizer.step(x_grid=grid, return_diagnostics=True)
     assert optimizer.gp_model is not None
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        np.array([-3.0, -1.0, -0.398]),  # negated Branin: all negative
+        np.array([1000.0, 1000.5, 1001.0]),  # large values, small spread
+        np.array([2.0, 5.0, 11.0]),  # ordinary positive values
+        np.array([-4.0, 0.0, 6.0]),  # spans zero
+    ],
+)
+def test_padded_y_limits_contain_all_values_with_proportional_padding(values):
+    low, high = bo._padded_y_limits(values)
+
+    assert low < values.min()
+    assert high > values.max()
+    span = values.max() - values.min()
+    # Padding scales with the spread, not with the magnitude of the values.
+    assert (values.min() - low) == pytest.approx(0.05 * span)
+    assert (high - values.max()) == pytest.approx(0.05 * span)
+
+
+@pytest.mark.parametrize("values", [np.array([2.0, 2.0]), np.array([1.0, np.inf])])
+def test_padded_y_limits_defers_to_matplotlib_without_a_finite_range(values):
+    assert bo._padded_y_limits(values) is None
