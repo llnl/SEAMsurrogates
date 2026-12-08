@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import matplotlib.axes
 import matplotlib.pyplot as plt
@@ -231,11 +232,55 @@ def train(
     return model, train_losses, test_losses
 
 
+def to_original_units(
+    values: torch.Tensor | np.ndarray,
+    y_scaler: Any = None,
+    exp: bool = False,
+) -> np.ndarray:
+    """
+    Convert outputs from the units the network trained in back to original units.
+
+    The inverse scaling is applied first, then the exponential, which undoes a
+    scaling applied after a log transform.
+
+    Args:
+        values: Targets or predictions in training units.
+        y_scaler: Optional fitted scaler with an ``inverse_transform`` method.
+        exp: Whether to exponentiate, to undo a log transform of the outputs.
+
+    Returns:
+        A flat array of values in original units.
+    """
+    if isinstance(values, torch.Tensor):
+        values = values.detach().cpu().numpy()
+    original = np.asarray(values, dtype=float).reshape(-1, 1)
+    if y_scaler is not None:
+        original = y_scaler.inverse_transform(original)
+    original = original.reshape(-1)
+    return np.exp(original) if exp else original
+
+
+def rmse(observed: np.ndarray, predicted: np.ndarray) -> float:
+    """
+    Compute the root mean squared error between two arrays of equal size.
+
+    Args:
+        observed: Observed values.
+        predicted: Predicted values.
+
+    Returns:
+        The RMSE, in the units of the inputs.
+    """
+    diff = np.asarray(observed, dtype=float) - np.asarray(predicted, dtype=float)
+    return float(np.sqrt(np.mean(np.square(diff))))
+
+
 def plot_losses(
     train_losses: list[float],
     test_losses: list[float],
     dataset: str,
     plots_dir: Path = Path("plots"),
+    final_test_rmse: float | None = None,
 ) -> None:
     """
     Plot and save the training and testing loss curves across epochs.
@@ -245,11 +290,18 @@ def plot_losses(
         test_losses: Testing loss values for each epoch.
         dataset: Dataset name used in the plot title and filename.
         plots_dir: Directory where plots are saved. Defaults to "plots".
+        final_test_rmse: Final test RMSE in original output units, shown in the
+            title. If omitted, the title shows the RMSE of the final test loss,
+            which is in the units the network trained in.
     """
     timestamp = datetime.now().strftime("%m%d_%H%M%S")
     filepath = plots_dir / f"loss_vs_epoch_{dataset}_{timestamp}.png"
 
-    final_test_rmse = np.sqrt(test_losses[-1])
+    if final_test_rmse is None:
+        rmse_label = "Final Test Loss (RMSE, training units)"
+        final_test_rmse = float(np.sqrt(test_losses[-1]))
+    else:
+        rmse_label = "Final Test RMSE (original units)"
 
     n_epochs = len(train_losses)
     fig, ax = plt.subplots(figsize=(10, 5))
@@ -257,8 +309,7 @@ def plot_losses(
     ax.plot(range(1, n_epochs + 1), test_losses, label="Testing Loss (MSE)")
     ax.set_yscale("log")
     ax.set_title(
-        f"Training and Testing Losses - {dataset}\n"
-        f"Final Test Loss (RMSE): {final_test_rmse:.5f}"
+        f"Training and Testing Losses - {dataset}\n{rmse_label}: {final_test_rmse:.5f}"
     )
     ax.set_xlabel("Epochs")
     ax.set_ylabel("Loss (log scale)")
@@ -310,7 +361,7 @@ def plot_losses_multiplot(
             ax.plot(range(1, n_epochs + 1), test_losses, label="Test Loss")
             ax.set_yscale("log")
             ax.set_title(
-                f"hid_dim={hid_sz}, lr={lr}\nFinal Test Loss (RMSE): "
+                f"hid_dim={hid_sz}, lr={lr}\nFinal Test Loss (RMSE, training units): "
                 f"{final_test_rmse:.5f}"
             )
             ax.set_xlabel("Epochs")
@@ -328,7 +379,6 @@ def plot_losses_multiplot(
 def plot_test_predictions(
     y_test: torch.Tensor,
     predictions: torch.Tensor,
-    final_test_mse: float,
     dataset: str,
     plots_dir: Path = Path("plots"),
 ) -> None:
@@ -336,27 +386,25 @@ def plot_test_predictions(
     Plots the actual test values against the predicted values.
 
     This function creates a parity plot comparing the true test values to the
-    model's predictions. A reference line for perfect prediction is included.
-    The final test loss (RMSE) is displayed in the plot title. The plot is saved
-    in the specified plots directory, with a filename that includes the dataset
-    name and a timestamp.
+    model's predictions. A reference line for perfect prediction is included,
+    and the RMSE of the plotted values is shown in the plot. Pass values in the
+    original output units, so the RMSE matches them and not the (possibly
+    scaled) units the network trained in. The plot is saved in the specified
+    plots directory, with a filename that includes the dataset name and a
+    timestamp.
 
     Args:
         y_test: True target values for the test set.
         predictions: Predicted values for the test set.
-        final_test_mse: Final mean squared error on the test set.
         dataset: Dataset name used in the filename.
         plots_dir: Directory where plots are saved. Defaults to "plots".
     """
     timestamp = datetime.now().strftime("%m%d_%H%M%S")
     filepath = plots_dir / f"prediction_vs_test_{dataset}_{timestamp}.png"
 
-    final_test_rmse = np.sqrt(final_test_mse)
-    title = f"Test Output vs Predicted Output | Final Test Loss (RMSE): {final_test_rmse:.5f}"
-
     save_parity_plot(
         observed_values=y_test.cpu().numpy(),
         predicted_values=predictions.cpu().numpy(),
         output_path=filepath,
-        title=title,
+        title="Test Output vs Predicted Output",
     )
