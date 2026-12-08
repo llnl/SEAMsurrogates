@@ -98,3 +98,34 @@ def test_acquisition_surface_is_repeatable_and_leaves_the_optimizer_rng_alone():
 
     np.testing.assert_array_equal(first, second)
     np.testing.assert_array_equal(optimizer._rng.get_state()[1], state_before)
+
+
+def test_invalid_acquisition_name_is_rejected_at_construction():
+    x_init, y_init = _initial_data()
+
+    with pytest.raises(ValueError, match="Invalid acquisition function 'EIX'"):
+        bo.SyntheticBayesianOptimizer(
+            test_function="branin",
+            x_init=x_init,
+            y_init=y_init,
+            acquisition_function="EIX",
+        )
+
+
+def test_random_baseline_does_not_fit_a_gp_unless_diagnostics_are_requested():
+    x_init, y_init = _initial_data()
+    optimizer = bo.SyntheticBayesianOptimizer(
+        test_function="branin",
+        x_init=x_init,
+        y_init=y_init,
+        acquisition_function="random",
+        n_acquire=2,
+        seed=42,
+    )
+
+    optimizer.bayes_opt()
+    assert optimizer.gp_model is None
+
+    grid = np.array([[0.0, 5.0], [1.0, 6.0]])
+    optimizer.step(x_grid=grid, return_diagnostics=True)
+    assert optimizer.gp_model is not None

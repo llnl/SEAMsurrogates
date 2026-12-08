@@ -167,6 +167,9 @@ def select_initial_dataset_indices(
     return np.array(selected, dtype=int)
 
 
+ACQUISITION_FUNCTIONS = ("EI", "PI", "UCB", "PV", "random")
+
+
 class BaseBayesianOptimizer:
     def __init__(
         self,
@@ -215,7 +218,18 @@ class BaseBayesianOptimizer:
                 strategy.
             **acquisition_kwargs: Additional acquisition-function parameters, such
                 as ``beta`` for UCB.
+
+        Raises:
+            ValueError: If ``acquisition_function`` is not recognized.
         """
+        if acquisition_function.upper() not in {
+            name.upper() for name in ACQUISITION_FUNCTIONS
+        }:
+            raise ValueError(
+                f"Invalid acquisition function '{acquisition_function}'. "
+                f"Choose one of {', '.join(ACQUISITION_FUNCTIONS)}."
+            )
+
         self.x_init = np.asarray(x_init, dtype=float)
         self.y_init = np.asarray(y_init, dtype=float).reshape(-1)
 
@@ -263,6 +277,11 @@ class BaseBayesianOptimizer:
         )
         self.gp_model.fit()
         return self.gp_model
+
+    def _fit_gp_if_needed(self, wants_diagnostics: bool) -> None:
+        """Fit the GP unless the random baseline is run without diagnostics."""
+        if self.acquisition.lower() != "random" or wants_diagnostics:
+            self.gp_model_fit()
 
     def _build_analytic_acquisition(self):
         """Build and return the configured analytic acquisition function."""
@@ -481,14 +500,15 @@ class SyntheticBayesianOptimizer(BaseBayesianOptimizer):
         Raises:
             ValueError: If the GP model fails to fit.
         """
-        self.gp_model_fit()
-        gp = self.gp_model
-        if gp is None:
-            raise ValueError("GP model failed to fit.")
+        wants_diagnostics = return_diagnostics and x_grid is not None
+        self._fit_gp_if_needed(wants_diagnostics)
 
         snapshot: dict = {}
 
-        if return_diagnostics and x_grid is not None:
+        if wants_diagnostics:
+            gp = self.gp_model
+            if gp is None:
+                raise ValueError("GP model failed to fit.")
             mu, _ = gp.predict(x_grid)
 
             acq_values = self.acquisition_surface(x_grid)
@@ -598,14 +618,15 @@ class DatasetBayesianOptimizer(BaseBayesianOptimizer):
     ) -> dict:
         if df is None:
             raise ValueError("df must be provided for dataset Bayesian optimization.")
-        self.gp_model_fit()
-        gp = self.gp_model
-        if gp is None:
-            raise ValueError("GP model failed to fit.")
+        wants_diagnostics = return_diagnostics and x_grid is not None
+        self._fit_gp_if_needed(wants_diagnostics)
 
         snapshot: dict = {}
 
-        if return_diagnostics and x_grid is not None:
+        if wants_diagnostics:
+            gp = self.gp_model
+            if gp is None:
+                raise ValueError("GP model failed to fit.")
             mu, _ = gp.predict(x_grid)
 
             acq_values = self.acquisition_surface(x_grid)
