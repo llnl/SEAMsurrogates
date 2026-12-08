@@ -191,8 +191,12 @@ def main():
     _, _, bounds_list = get_input_spec(test_function)
     bounds = np.array(bounds_list, dtype=float)
 
+    # Only the parabola has coefficients; the other functions take none.
+    function_kwargs = (
+        {"beta1": b1, "beta2": b2, "beta12": b12} if test_function == "parabola" else {}
+    )
     x_train, x_test, y_train, y_test = sa.simulate_sa_data(
-        test_function, n_train, n_test, b1, b2, b12, seed=seed
+        test_function, n_train, n_test, seed=seed, **function_kwargs
     )
 
     # Get variable names from test_functions module

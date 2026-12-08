@@ -21,10 +21,9 @@ def simulate_sa_data(
     test_function: str,
     n_train: int,
     n_test: int,
-    b1: float,
-    b2: float,
-    b12: float,
+    *,
     seed: int = 1,
+    **function_kwargs: float,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """
     Simulate training and testing data for sensitivity analysis.
@@ -34,10 +33,9 @@ def simulate_sa_data(
             Must be one of 'parabola', 'otlcircuit', 'wingweight', or 'piston'.
         n_train: Number of training samples to generate.
         n_test: Number of testing samples to generate.
-        b1: First coefficient parameter for the test function.
-        b2: Second coefficient parameter for the test function.
-        b12: Interaction coefficient parameter for the test function.
         seed: Random seed for reproducibility.
+        **function_kwargs: Extra arguments for the test function. Only
+            ``parabola`` takes any: ``beta1``, ``beta2`` and ``beta12``.
 
     Returns:
         A tuple ``(x_train, x_test, y_train, y_test)`` containing the training
@@ -45,6 +43,8 @@ def simulate_sa_data(
 
     Raises:
         ValueError: If n_train or n_test is less than 1.
+        TypeError: If ``function_kwargs`` does not match the test function's
+            parameters, for example when ``parabola`` is missing ``beta1``.
     """
     if n_train < 1 or n_test < 1:
         raise ValueError(
@@ -61,10 +61,7 @@ def simulate_sa_data(
     # Sample random data from test function
     rng = np.random.default_rng(seed)
     x_data = rng.uniform(bounds_low, bounds_high, size=(n_total, out_dim))
-    if test_function == "parabola":
-        y_data = test_function_callable(x_data, b1, b2, b12)
-    else:
-        y_data = test_function_callable(x_data)
+    y_data = test_function_callable(x_data, **function_kwargs)
 
     # Split data into training and testing sets
     y_data = np.asarray(y_data).reshape(-1)
