@@ -114,6 +114,7 @@ class Parabola_synth_test_func(SyntheticTestFunction):
     """
 
     _check_grad_at_opt: bool = False
+    _optimal_value = 0.0
 
     def __init__(
         self,
@@ -133,6 +134,10 @@ class Parabola_synth_test_func(SyntheticTestFunction):
                 pairs.
         """
         self.dim = dim
+        # The sum of squares is minimized at the origin, which lies inside the
+        # default bounds. BoTorch reads these to report the optimum and to check
+        # that custom bounds contain it.
+        self._optimizers = [(0.0,) * dim]
         if bounds is None:
             if self.dim == 2:
                 bounds = list(FUNCTION_SPECS["parabola"]["bounds"])

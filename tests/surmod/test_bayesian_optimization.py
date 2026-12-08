@@ -313,3 +313,32 @@ def test_both_optimizers_share_the_step_snapshot_keys():
     assert shared <= dataset_keys
     assert "acquired_max" not in synthetic_keys | dataset_keys
     assert dataset_keys - synthetic_keys == {"selected_index"}
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["ackley", "branin", "griewank", "holder_table", "parabola", "six_hump_camel"],
+)
+def test_global_optima_match_the_test_function_itself(name):
+    locations, value = bo.get_synth_global_optima(name)
+    function = load_test_function(name)
+
+    assert len(locations) >= 1
+    values_at_optima = function(torch.tensor(locations, dtype=torch.float64))
+    np.testing.assert_allclose(values_at_optima.numpy(), value, atol=1e-3)
+
+    # No point in the domain beats the reported optimum, since these are maximized.
+    bounds = np.array(function._bounds)
+    grid = np.random.default_rng(0).uniform(bounds[:, 0], bounds[:, 1], (2000, 2))
+    assert function(torch.tensor(grid)).max().item() <= value + 1e-6
+
+
+def test_global_optima_values_print_without_a_negative_zero():
+    for name in ("ackley", "griewank", "parabola"):
+        value = bo.get_synth_global_optima(name)[1]
+        assert str(value) == "0.0"
+
+
+def test_global_optima_rejects_an_unknown_function():
+    with pytest.raises(ValueError, match="not found"):
+        bo.get_synth_global_optima("not_a_function")

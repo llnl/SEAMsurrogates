@@ -79,33 +79,25 @@ def sample_data(
 def get_synth_global_optima(
     test_function: str,
 ) -> tuple[list[list[float]], float]:
-    global_optima = {
-        "ackley": ([[0, 0]], 0.0),
-        "branin": (
-            [[-np.pi, 12.275], [np.pi, 2.275], [9.42478, 2.475]],
-            -0.397887,
-        ),
-        "griewank": ([[0, 0]], 0.0),
-        "holder_table": (
-            [
-                [8.05502, 9.66459],
-                [-8.05502, -9.66459],
-                [-8.05502, 9.66459],
-                [8.05502, -9.66459],
-            ],
-            19.2085,
-        ),
-        "parabola": ([[0, 0]], 0.0),
-        "six_hump_camel": (
-            [[0.0898, -0.7126], [-0.0898, 0.7126]],
-            1.0316,
-        ),
-    }
+    """
+    Return the known global maxima of a synthetic test function.
 
-    if test_function not in global_optima:
-        raise ValueError(f"Objective function '{test_function}' is not recognized.")
+    The values come from the test function itself, so they follow its sign
+    convention (the default functions are negated, so they are maximized).
 
-    return global_optima[test_function]
+    Args:
+        test_function: Name of the test function.
+
+    Returns:
+        A tuple of the global optimum locations and the optimal value.
+
+    Raises:
+        ValueError: If the test function is not recognized.
+    """
+    function = load_test_function(test_function)
+    locations = [list(location) for location in function._optimizers]
+    # Adding 0.0 turns a negative zero into 0.0, so the value prints cleanly.
+    return locations, float(function.optimal_value) + 0.0
 
 
 def select_initial_dataset_indices(

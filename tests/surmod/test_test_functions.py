@@ -32,3 +32,13 @@ def test_simulate_data_uses_the_function_dimension(monkeypatch):
 
     assert x_train.shape == (6, 3)
     assert x_test.shape == (4, 3)
+
+
+def test_parabola_reports_its_optimum_for_any_dimension():
+    from surmod.test_functions import Parabola_synth_test_func
+
+    for dim in (2, 4):
+        function = Parabola_synth_test_func(dim=dim)
+
+        assert function.optimal_value == 0.0
+        assert function._optimizers == [(0.0,) * dim]
