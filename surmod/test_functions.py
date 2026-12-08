@@ -297,23 +297,6 @@ def parabola(
     )
 
 
-def get_input_bounds(test_function: str) -> list[tuple[float, float]]:
-    """
-    Return the physical input bounds for a test function.
-
-    Args:
-        test_function: One of "parabola", "otlcircuit", "piston",
-            "wingweight", or "borehole".
-
-    Returns:
-        List of ``(lower, upper)`` bounds in input order.
-
-    Raises:
-        ValueError: If the test function is not recognized.
-    """
-    return list(get_input_spec(test_function)[2])
-
-
 def get_variable_names(test_function: str) -> list[str]:
     """
     Return the variable names for the provided test function.
