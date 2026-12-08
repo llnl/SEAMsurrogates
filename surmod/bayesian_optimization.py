@@ -5,6 +5,7 @@ Bayesian optimization for sequential function optimization.
 from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -394,49 +395,109 @@ class BaseBayesianOptimizer:
             values = np.exp(values)
         return values
 
+    def _select_next(self) -> tuple[np.ndarray, float, dict]:
+        """
+        Choose and evaluate the next point to acquire.
+
+        Subclasses implement this for their source of objective values. The GP
+        has already been fit when it is called.
+
+        Returns:
+            The acquired input, its objective value, and any extra entries to
+            add to the step's snapshot.
+        """
+        raise NotImplementedError
+
+    def step(
+        self,
+        x_grid: np.ndarray | None = None,
+        grid_shape: tuple[int, int] | None = None,
+        return_diagnostics: bool = False,
+    ) -> dict:
+        """
+        Perform one Bayesian optimization step.
+
+        Fits the surrogate model, acquires the next point, updates the optimizer
+        state, and returns optimization results and optional diagnostics.
+
+        Args:
+            x_grid: Grid of points at which to compute diagnostics.
+            grid_shape: Shape used to reshape grid diagnostics, e.g. for plotting.
+            return_diagnostics: Whether to include GP mean and acquisition
+                diagnostics on ``x_grid`` in the returned snapshot.
+
+        Returns:
+            Snapshot dictionary with the acquired point (``x_next``), its value
+            (``y_next``), and the current best point and value (``x_best``,
+            ``y_max``), plus diagnostics if requested.
+
+        Raises:
+            ValueError: If the GP model fails to fit.
+        """
+        diagnostics_grid = x_grid if return_diagnostics else None
+        self._fit_gp_if_needed(diagnostics_grid is not None)
+
+        snapshot: dict = {}
+
+        if diagnostics_grid is not None:
+            x_grid = diagnostics_grid
+            gp = self.gp_model
+            if gp is None:
+                raise ValueError("GP model failed to fit.")
+            mu, _ = gp.predict(x_grid)
+
+            acq_values = self.acquisition_surface(x_grid)
+
+            snapshot["gp_mean_max_value"] = float(np.max(mu))
+            snapshot["gp_mean_max_location"] = np.asarray(x_grid[np.argmax(mu), :])
+            snapshot["mu"] = mu.reshape(grid_shape) if grid_shape is not None else mu
+            snapshot["acq_values"] = (
+                acq_values.reshape(grid_shape) if grid_shape is not None else acq_values
+            )
+
+        x_next, y_next, extra = self._select_next()
+        self._append_observation(x_next, y_next)
+
+        snapshot.update(extra)
+        snapshot.update(
+            {
+                "x_next": np.asarray(x_next, dtype=float),
+                "y_next": y_next,
+                "y_max": float(np.max(self.y_all_data)),
+                "x_best": self.x_all_data[np.argmax(self.y_all_data), :],
+            }
+        )
+
+        return snapshot
+
 
 class SyntheticBayesianOptimizer(BaseBayesianOptimizer):
+    """Bayesian optimization of a synthetic test function."""
+
     def __init__(
         self,
         test_function: str,
         x_init: np.ndarray,
         y_init: np.ndarray,
-        kernel: str = "matern",
-        isotropic: bool = False,
-        acquisition_function: str = "EI",
-        n_acquire: int = 10,
-        seed: int = 42,
-        scale_x: bool = True,
-        scale_outputs: bool = True,
-        lengthscale_bounds: tuple[float, float] = (1e-2, 10.0),
-        noise_bounds: tuple[float, float] = (1e-8, 1e-1),
-        outputscale_bounds: tuple[float, float] = (1e-3, 1e3),
-        optimization_restarts: int = 3,
-        fixed_noise: float | None = None,
-        init_design: str = "random",
-        init_design_kwargs: dict | None = None,
-        **acquisition_kwargs,
+        **kwargs: Any,
     ):
-        super().__init__(
-            x_init=x_init,
-            y_init=y_init,
-            kernel=kernel,
-            isotropic=isotropic,
-            acquisition_function=acquisition_function,
-            n_acquire=n_acquire,
-            seed=seed,
-            scale_x=scale_x,
-            scale_outputs=scale_outputs,
-            lengthscale_bounds=lengthscale_bounds,
-            noise_bounds=noise_bounds,
-            outputscale_bounds=outputscale_bounds,
-            optimization_restarts=optimization_restarts,
-            fixed_noise=fixed_noise,
-            init_design=init_design,
-            init_design_kwargs=init_design_kwargs,
-            **acquisition_kwargs,
-        )
+        """
+        Set up optimization of a named test function from initial observations.
+
+        Args:
+            test_function: Name of the test function to maximize.
+            x_init: Initial input observations.
+            y_init: Initial objective values corresponding to ``x_init``.
+            **kwargs: All other options, described on ``BaseBayesianOptimizer``.
+        """
+        super().__init__(x_init=x_init, y_init=y_init, **kwargs)
         self.test_function = test_function
+
+    def _select_next(self) -> tuple[np.ndarray, float, dict]:
+        """Propose a point and evaluate the test function there."""
+        x_next = self.propose_location()
+        y_next = float(self.evaluate_objective(x_next)[0])
+        return x_next, y_next, {}
 
     def _get_objective_bounds(self) -> torch.Tensor:
         """Return the test function bounds as a two-row tensor."""
@@ -500,72 +561,6 @@ class SyntheticBayesianOptimizer(BaseBayesianOptimizer):
         x_next = np.clip(np.asarray(x_next, dtype=np.float64), bounds[0], bounds[1])
         return x_next
 
-    def step(
-        self,
-        x_grid: np.ndarray | None = None,
-        grid_shape: tuple[int, int] | None = None,
-        return_diagnostics: bool = False,
-    ) -> dict:
-        """
-        Perform one Bayesian optimization step.
-
-        Fits the surrogate model, proposes the next point, evaluates the test
-        function there, updates the optimizer state, and returns optimization
-        results and optional diagnostics.
-
-        Args:
-            x_grid: Grid of points at which to compute diagnostics.
-            grid_shape: Shape used to reshape grid diagnostics, e.g. for plotting.
-            return_diagnostics: Whether to include GP mean and acquisition
-                diagnostics on ``x_grid`` in the returned snapshot.
-
-        Returns:
-            Snapshot dictionary with the acquired point, its value, and the
-            current best point and value, plus diagnostics if requested.
-
-        Raises:
-            ValueError: If the GP model fails to fit.
-        """
-        wants_diagnostics = return_diagnostics and x_grid is not None
-        self._fit_gp_if_needed(wants_diagnostics)
-
-        snapshot: dict = {}
-
-        if wants_diagnostics:
-            gp = self.gp_model
-            if gp is None:
-                raise ValueError("GP model failed to fit.")
-            mu, _ = gp.predict(x_grid)
-
-            acq_values = self.acquisition_surface(x_grid)
-
-            snapshot["gp_mean_max_value"] = float(np.max(mu))
-            snapshot["gp_mean_max_location"] = np.asarray(x_grid[np.argmax(mu), :])
-            snapshot["mu"] = mu.reshape(grid_shape) if grid_shape is not None else mu
-            snapshot["acq_values"] = (
-                acq_values.reshape(grid_shape) if grid_shape is not None else acq_values
-            )
-
-        x_next = self.propose_location()
-        y_next = self.evaluate_objective(x_next)
-        y_next_scalar = float(y_next[0])
-
-        self._append_observation(x_next, y_next_scalar)
-
-        x_best = self.x_all_data[np.argmax(self.y_all_data), :]
-
-        snapshot.update(
-            {
-                "x_next": np.asarray(x_next, dtype=float),
-                "y_next": y_next_scalar,
-                "y_max": float(np.max(self.y_all_data)),
-                "x_best": x_best,
-                "acquired_max": float(np.max(self.y_all_data)),
-            }
-        )
-
-        return snapshot
-
     def bayes_opt(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """
         Run Bayesian optimization on the test function for ``n_acquire`` steps.
@@ -594,21 +589,11 @@ class DatasetBayesianOptimizer(BaseBayesianOptimizer):
         self,
         df: pd.DataFrame,
         n_init: int = 10,
-        kernel: str = "matern",
-        isotropic: bool = False,
         acquisition_function: str = "EI",
-        n_acquire: int = 10,
         seed: int = 42,
-        scale_x: bool = True,
-        scale_outputs: bool = True,
-        lengthscale_bounds: tuple[float, float] = (1e-2, 10.0),
-        noise_bounds: tuple[float, float] = (1e-8, 1e-1),
-        outputscale_bounds: tuple[float, float] = (1e-3, 1e3),
-        optimization_restarts: int = 3,
-        fixed_noise: float | None = None,
         init_design: str = "random",
         init_design_kwargs: dict | None = None,
-        **acquisition_kwargs,
+        **kwargs: Any,
     ):
         """
         Choose the initial design from a dataset, ready for optimization.
@@ -617,7 +602,14 @@ class DatasetBayesianOptimizer(BaseBayesianOptimizer):
             df: Dataset whose last column is the objective to maximize and whose
                 other columns are the inputs.
             n_init: Number of rows chosen as the initial design.
-            **: All other arguments are described on ``BaseBayesianOptimizer``.
+            acquisition_function: Acquisition strategy. Checked before any rows
+                are selected, since some initial designs are slow to compute.
+            seed: Random seed for the initial design and the optimization.
+            init_design: Initial design strategy, one of ``"random"``, ``"lhd"``
+                or ``"maximin_lhd"``.
+            init_design_kwargs: Additional keyword arguments for the initial
+                design strategy.
+            **kwargs: All other options, described on ``BaseBayesianOptimizer``.
 
         Raises:
             ValueError: If ``n_init`` is less than 1 or exceeds the number of
@@ -655,21 +647,11 @@ class DatasetBayesianOptimizer(BaseBayesianOptimizer):
         super().__init__(
             x_init=x[initial_indices],
             y_init=y[initial_indices],
-            kernel=kernel,
-            isotropic=isotropic,
             acquisition_function=acquisition_function,
-            n_acquire=n_acquire,
             seed=seed,
-            scale_x=scale_x,
-            scale_outputs=scale_outputs,
-            lengthscale_bounds=lengthscale_bounds,
-            noise_bounds=noise_bounds,
-            outputscale_bounds=outputscale_bounds,
-            optimization_restarts=optimization_restarts,
-            fixed_noise=fixed_noise,
             init_design=init_design,
             init_design_kwargs=init_design_kwargs,
-            **acquisition_kwargs,
+            **kwargs,
         )
 
     def _reset_state(self) -> None:
@@ -679,6 +661,17 @@ class DatasetBayesianOptimizer(BaseBayesianOptimizer):
             self._initial_indices
         )
 
+    def _select_next(self) -> tuple[np.ndarray, float, dict]:
+        """Take the remaining row with the highest acquisition score."""
+        remaining_list = list(self.remaining_indices)
+        acquisition_values = self.score_candidates(self._x_data[remaining_list])
+        next_index = remaining_list[int(np.argmax(acquisition_values))]
+        self.remaining_indices.remove(next_index)
+
+        x_next = self._x_data[next_index]
+        y_next = float(self._y_data[next_index])
+        return x_next, y_next, {"selected_index": next_index}
+
     def step(
         self,
         x_grid: np.ndarray | None = None,
@@ -686,11 +679,11 @@ class DatasetBayesianOptimizer(BaseBayesianOptimizer):
         return_diagnostics: bool = False,
     ) -> dict:
         """
-        Perform one Bayesian optimization step over the remaining dataset rows.
+        Perform one step over the remaining dataset rows.
 
-        Fits the surrogate model, acquires the remaining row with the highest
-        acquisition score, adds it to the observations, and removes it from the
-        remaining rows.
+        Acquires the remaining row with the highest acquisition score and removes
+        it from the rows still available, so repeated calls never reuse a row. The
+        snapshot also holds the acquired row's ``selected_index``.
 
         Args:
             x_grid: Grid of points at which to compute diagnostics.
@@ -699,62 +692,14 @@ class DatasetBayesianOptimizer(BaseBayesianOptimizer):
                 diagnostics on ``x_grid`` in the returned snapshot.
 
         Returns:
-            Snapshot dictionary with the acquired row's index, input and value,
-            and the current best point and value, plus diagnostics if requested.
+            Snapshot dictionary, as described on ``BaseBayesianOptimizer.step``.
 
         Raises:
             ValueError: If no dataset rows remain, or if the GP model fails to fit.
         """
         if not self.remaining_indices:
             raise ValueError("No dataset rows remain to acquire.")
-
-        wants_diagnostics = return_diagnostics and x_grid is not None
-        self._fit_gp_if_needed(wants_diagnostics)
-
-        snapshot: dict = {}
-
-        if wants_diagnostics:
-            gp = self.gp_model
-            if gp is None:
-                raise ValueError("GP model failed to fit.")
-            mu, _ = gp.predict(x_grid)
-
-            acq_values = self.acquisition_surface(x_grid)
-
-            snapshot["gp_mean_max_value"] = float(np.max(mu))
-            snapshot["gp_mean_max_location"] = np.asarray(x_grid[np.argmax(mu), :])
-            snapshot["mu"] = mu.reshape(grid_shape) if grid_shape is not None else mu
-            snapshot["acq_values"] = (
-                acq_values.reshape(grid_shape) if grid_shape is not None else acq_values
-            )
-
-        remaining_list = list(self.remaining_indices)
-        x_remaining = self._x_data[remaining_list]
-
-        acquisition_values = self.score_candidates(x_remaining)
-        next_idx_in_remaining = int(np.argmax(acquisition_values))
-        next_index = remaining_list[next_idx_in_remaining]
-
-        x_next = self._x_data[next_index]
-        y_next_scalar = float(self._y_data[next_index])
-        snapshot["selected_index"] = next_index
-
-        self._append_observation(x_next, y_next_scalar)
-        self.remaining_indices.remove(next_index)
-
-        x_best = self.x_all_data[np.argmax(self.y_all_data), :]
-
-        snapshot.update(
-            {
-                "x_next": np.asarray(x_next, dtype=float),
-                "y_next": y_next_scalar,
-                "y_max": float(np.max(self.y_all_data)),
-                "x_best": x_best,
-                "acquired_max": float(np.max(self.y_all_data)),
-            }
-        )
-
-        return snapshot
+        return super().step(x_grid, grid_shape, return_diagnostics)
 
     def bayes_opt(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """

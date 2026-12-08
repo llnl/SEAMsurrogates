@@ -430,7 +430,7 @@ def animate_optimization(
             plt.draw()
             plt.pause(1.0)
 
-        acquired_maxima.append(snap["acquired_max"])
+        acquired_maxima.append(snap["y_max"])
         gp_mean_maxima.append(snap["gp_mean_max_value"])
 
     return frames, np.array(acquired_maxima), np.array(gp_mean_maxima)

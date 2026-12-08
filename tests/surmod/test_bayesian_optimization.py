@@ -292,3 +292,24 @@ def test_step_driven_history_includes_the_initial_best_value():
         assert len(optimizer.y_max_history) == n_steps + 1
         assert optimizer.y_max_history[0] == np.max(y_start)
         assert np.all(np.diff(optimizer.y_max_history) >= 0)
+
+
+def test_both_optimizers_share_the_step_snapshot_keys():
+    x_init, y_init = _initial_data()
+    synthetic = bo.SyntheticBayesianOptimizer(
+        test_function="branin",
+        x_init=x_init,
+        y_init=y_init,
+        acquisition_function="random",
+        seed=1,
+    )
+    dataset = _dataset_optimizer("random")
+
+    shared = {"x_next", "y_next", "y_max", "x_best"}
+    synthetic_keys = set(synthetic.step())
+    dataset_keys = set(dataset.step())
+
+    assert shared <= synthetic_keys
+    assert shared <= dataset_keys
+    assert "acquired_max" not in synthetic_keys | dataset_keys
+    assert dataset_keys - synthetic_keys == {"selected_index"}
