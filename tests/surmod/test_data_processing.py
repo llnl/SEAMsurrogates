@@ -21,7 +21,6 @@ def _make_df(n_rows: int, n_features: int = 3, seed: int = 0) -> pd.DataFrame:
         (200, 20),  # typical: few training points relative to the dataset
         (100, 90),  # large fraction of the dataset
         (100, 99),  # nearly all rows
-        (60, 60),  # every row used for training
     ],
 )
 def test_split_data_lhd_returns_exactly_n_train_unique_points(n_rows, n_train):
@@ -64,7 +63,7 @@ def test_split_data_lhd_is_reproducible_for_a_given_seed():
 def test_split_data_rejects_n_train_larger_than_dataset():
     df = _make_df(20)
 
-    with pytest.raises(ValueError, match="n_train cannot be greater"):
+    with pytest.raises(ValueError, match="n_train must be smaller"):
         split_data(df, LHD=True, n_train=21, seed=42)
 
 
@@ -107,29 +106,12 @@ def test_split_data_lhd_handles_constant_input_column():
 
 
 @pytest.mark.parametrize("lhd", [False, True])
-def test_split_data_allows_using_every_row_for_training(lhd):
+@pytest.mark.parametrize("n_train", [30, 31])
+def test_split_data_rejects_an_empty_test_set(lhd, n_train):
     df = _make_df(30)
 
-    x_train, x_test, y_train, y_test = split_data(df, LHD=lhd, n_train=30, seed=3)
-
-    assert x_train.shape == (30, 3)
-    assert y_train.shape == (30,)
-    assert x_test.shape == (0, 3)
-    assert y_test.shape == (0,)
-    # Every row is used exactly once, and each input is still paired with its output.
-    assert np.unique(x_train, axis=0).shape[0] == 30
-    np.testing.assert_allclose(y_train, x_train.sum(axis=1))
-
-
-def test_split_data_random_full_split_is_reproducible_for_a_given_seed():
-    df = _make_df(30)
-
-    first = split_data(df, LHD=False, n_train=30, seed=5)[0]
-    second = split_data(df, LHD=False, n_train=30, seed=5)[0]
-    other = split_data(df, LHD=False, n_train=30, seed=6)[0]
-
-    np.testing.assert_array_equal(first, second)
-    assert not np.array_equal(first, other)
+    with pytest.raises(ValueError, match="test set is not empty"):
+        split_data(df, LHD=lhd, n_train=n_train, seed=3)
 
 
 def test_split_data_random_split_still_leaves_a_test_set_below_the_total():

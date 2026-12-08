@@ -360,6 +360,10 @@ def main():
     bounds_high = torch.tensor([b[1] for b in synthetic_function._bounds])
 
     # Generate data based on command line arguments
+    if n_train < 1 or n_test < 1:
+        raise ValueError(
+            f"n_train and n_test must each be at least 1, got {n_train} and {n_test}."
+        )
     n_total = n_train + n_test
     x_data = torch.rand(n_total, input_size) * (bounds_high - bounds_low) + bounds_low
     y_data = synthetic_function(x_data)

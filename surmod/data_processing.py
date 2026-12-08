@@ -85,8 +85,8 @@ def split_data(
         df: Input DataFrame where the last column is the output.
         LHD: If True, use Latin Hypercube Design for selecting training
             samples; if False, use random split.
-        n_train: Number of training samples to select. If it equals the number
-            of rows, every row is used for training and the test set is empty.
+        n_train: Number of training samples to select. Must leave at least one
+            row for the test set.
         seed: Random seed for reproducibility.
 
     Returns:
@@ -96,8 +96,8 @@ def split_data(
         y_test: Testing labels array (1D).
 
     Raises:
-        ValueError: If n_train is less than 1 or greater than the total number
-            of samples in df.
+        ValueError: If n_train is less than 1 or is not smaller than the total
+            number of samples in df (the test set cannot be empty).
     """
     # Split the data into features (x) and labels (y)
     data = df.to_numpy()
@@ -108,10 +108,12 @@ def split_data(
     if n_train < 1:
         raise ValueError(f"n_train must be at least 1, got {n_train}.")
 
-    # Ensure n_train is not greater than total_samples
-    if n_train > n_total:
+    # The test set must be non-empty: downstream scaling, training, and metrics
+    # all assume at least one test row.
+    if n_train >= n_total:
         raise ValueError(
-            f"n_train cannot be greater than the total number of samples ({n_total})."
+            f"n_train must be smaller than the total number of samples ({n_total}) "
+            "so the test set is not empty."
         )
 
     if LHD:
@@ -158,12 +160,6 @@ def split_data(
         mask[index] = False
         x_test = x[mask]
         y_test = y[mask].reshape(-1)
-    elif n_train == n_total:
-        # train_test_split rejects an empty test set, so shuffle the rows and use
-        # all of them for training, as the LHD branch does.
-        order = np.random.default_rng(seed).permutation(n_total)
-        x_train, y_train = x[order], y[order].reshape(-1)
-        x_test, y_test = x[:0], y[:0].reshape(-1)
     else:
         # Standard random split with exact n_train samples
         x_train, x_test, y_train, y_test = train_test_split(

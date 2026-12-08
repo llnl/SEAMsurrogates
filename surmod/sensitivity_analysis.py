@@ -42,7 +42,15 @@ def simulate_sa_data(
     Returns:
         A tuple ``(x_train, x_test, y_train, y_test)`` containing the training
         and testing inputs and outputs.
+
+    Raises:
+        ValueError: If n_train or n_test is less than 1.
     """
+    if n_train < 1 or n_test < 1:
+        raise ValueError(
+            f"n_train and n_test must each be at least 1, got {n_train} and {n_test}."
+        )
+
     # Set-up simulation
     n_total = n_train + n_test
     out_dim, test_function_callable, bounds_list = get_input_spec(test_function)

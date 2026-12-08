@@ -640,8 +640,14 @@ def simulate_data(
         and testing inputs and targets.
 
     Raises:
-        ValueError: If the specified test function name is not recognized.
+        ValueError: If n_train or n_test is less than 1, or if the specified
+            test function name is not recognized.
     """
+    if n_train < 1 or n_test < 1:
+        raise ValueError(
+            f"n_train and n_test must each be at least 1, got {n_train} and {n_test}."
+        )
+
     # Set-up simulation
     n_total = n_train + n_test
     synthetic_function = load_test_function(test_function)
