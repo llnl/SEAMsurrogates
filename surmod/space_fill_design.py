@@ -353,8 +353,7 @@ def generate_initial_design(
 
     if method in {"lhd", "latin_hypercube"}:
         rng = np.random.default_rng(seed)
-        dim = len(bounds_low)
-        perm = np.column_stack([rng.permutation(n_samples) for _ in range(dim)])
+        perm = _lhd_permutation_matrix(n_samples, len(bounds_low), rng)
         x_unit = _perm_to_unit_lhd(perm, jitter=kwargs.get("jitter", False), rng=rng)
         return _scale_to_bounds(x_unit, bounds_low, bounds_high)
 
