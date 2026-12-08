@@ -8,6 +8,7 @@ from surmod.gaussian_process import (
     PeriodicKernel,
     RBFKernel,
     ScaleKernel,
+    fit_gpytorch_mll_multistart,
 )
 
 
@@ -284,6 +285,20 @@ def test_invalid_bounds_raise_clear_error(train_data, name, bounds):
 
     with pytest.raises(ValueError, match=f"{name} must satisfy 0 < low < high"):
         GPSurrogate(x_train=x_train, y_train=y_train, **{name: bounds})
+
+
+@pytest.mark.parametrize("restarts", [0, -1])
+def test_non_positive_optimization_restarts_raise_clear_error(train_data, restarts):
+    x_train, y_train = train_data
+
+    with pytest.raises(ValueError, match="optimization_restarts must be at least 1"):
+        GPSurrogate(x_train=x_train, y_train=y_train, optimization_restarts=restarts)
+
+
+@pytest.mark.parametrize("restarts", [0, -1])
+def test_multistart_fit_rejects_non_positive_restarts(restarts):
+    with pytest.raises(ValueError, match="n_restarts must be at least 1"):
+        fit_gpytorch_mll_multistart(lambda: None, n_restarts=restarts)
 
 
 @pytest.mark.parametrize("bounds", [(1.0,), (1.0, 2.0, 3.0), 5.0])

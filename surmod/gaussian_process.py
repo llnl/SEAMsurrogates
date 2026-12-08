@@ -110,12 +110,16 @@ def fit_gpytorch_mll_multistart(
         seed: Random seed for reproducible initialization.
 
     Raises:
+        ValueError: If ``n_restarts`` is less than 1.
         RuntimeError: If all fitting attempts fail or produce non-finite losses.
 
     Returns:
         A tuple containing the best fitted model, its marginal log likelihood,
         and the corresponding loss value.
     """
+    if n_restarts < 1:
+        raise ValueError(f"n_restarts must be at least 1, got {n_restarts}.")
+
     # Seed an isolated generator, and scope the torch seed to this call, so fitting
     # reproduces for a given seed without changing the caller's global random state.
     rng = np.random.RandomState(seed)
@@ -310,8 +314,13 @@ class GPSurrogate:
                 ``outputscale_bounds`` is not a ``(low, high)`` pair with
                 ``0 < low < high``, or if ``fixed_noise`` is not positive.
                 ``noise_bounds`` is only checked when ``fixed_noise`` is not
-                given.
+                given. Also raised if ``optimization_restarts`` is less than 1.
         """
+        if optimization_restarts < 1:
+            raise ValueError(
+                f"optimization_restarts must be at least 1, got {optimization_restarts}."
+            )
+
         self.x_train: torch.Tensor = torch.as_tensor(x_train, dtype=torch.float64)
         self.y_train: torch.Tensor = torch.as_tensor(
             y_train, dtype=torch.float64
