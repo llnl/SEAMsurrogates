@@ -184,38 +184,6 @@ def split_data(
     return x_train, x_test, y_train, y_test
 
 
-def load_and_split(
-    dataset: str = "jag_icf",
-    n_samples: int = 10000,
-    random_rows: bool = True,
-    seed: int = 42,
-    LHD: bool = False,
-    n_train: int = 100,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """
-    Convenience function: load dataset, then split into train and test.
-
-    Args:
-        dataset: Dataset name (CSV file stem, e.g., 'jag_icf', 'borehole', 'hst_H').
-        n_samples: Number of samples to load from CSV.
-        random_rows: Randomly choose rows or take first n_samples.
-        seed: Random seed used for row sampling and splitting.
-        LHD: Use LHD based train selection if True.
-        n_train: Number of training samples.
-
-    Returns:
-        x_train, x_test, y_train, y_test
-    """
-    df = load_data(
-        dataset=dataset,
-        n_samples=n_samples,
-        random=random_rows,
-        seed=seed,
-    )
-
-    return split_data(df, LHD=LHD, n_train=n_train, seed=seed)
-
-
 def normalize_data(
     x_train: np.ndarray,
     x_test: np.ndarray,
