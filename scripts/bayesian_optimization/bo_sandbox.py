@@ -37,7 +37,7 @@ from mpl_toolkits.mplot3d import Axes3D
 
 from surmod import bayesian_optimization as bo
 from surmod.test_functions import load_test_function
-from surmod.utils import log_results, save_figure
+from surmod.utils import log_results, save_figure, setup_script_logging
 
 
 def parse_arguments() -> argparse.Namespace:
@@ -512,6 +512,7 @@ def save_gif(frames: list, test_function: str, plots_dir: Path) -> None:
 def main() -> None:
     """Run Bayesian optimization on a synthetic test function and visualize it."""
     args = parse_arguments()
+    setup_script_logging()
 
     # Set random seeds for reproducibility
     np.random.seed(args.seed)

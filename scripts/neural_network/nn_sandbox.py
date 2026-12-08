@@ -37,7 +37,7 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 from surmod import neural_network as nn
 from surmod.test_functions import load_test_function
-from surmod.utils import log_results, save_figure
+from surmod.utils import log_results, save_figure, setup_script_logging
 
 
 def parse_arguments():
@@ -324,6 +324,7 @@ def main():
     Train neural-network surrogates on synthetic test functions and save plots.
     """
     args = parse_arguments()
+    setup_script_logging()
     test_function = args.test_function
     normalize_x = args.normalize_x
     scale_x = args.scale_x

@@ -29,7 +29,7 @@ import torch
 
 from surmod import bayesian_optimization as bo
 from surmod import data_processing
-from surmod.utils import log_results
+from surmod.utils import log_results, setup_script_logging
 
 
 def parse_arguments() -> argparse.Namespace:
@@ -152,6 +152,7 @@ def parse_arguments() -> argparse.Namespace:
 def main() -> None:
     """Run Bayesian optimization on a dataset and compare acquisition methods."""
     args = parse_arguments()
+    setup_script_logging()
     dataset = args.dataset
     kernel = args.kernel
     n_init = args.n_init

@@ -172,3 +172,13 @@ def test_nearest_unique_rows_can_use_every_row():
 def test_nearest_unique_rows_rejects_more_targets_than_rows():
     with pytest.raises(ValueError, match="without reuse"):
         nearest_unique_rows(np.zeros((2, 1)), np.zeros((3, 1)))
+
+
+def test_split_data_reports_shapes_through_logging_not_print(caplog, capsys):
+    import logging
+
+    with caplog.at_level(logging.INFO, logger="surmod.data_processing"):
+        split_data(_make_df(30), LHD=False, n_train=10, seed=0)
+
+    assert "x_train shape" in caplog.text
+    assert capsys.readouterr().out == ""

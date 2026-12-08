@@ -26,7 +26,7 @@ from sklearn.metrics import mean_absolute_error, root_mean_squared_error
 
 from surmod.gaussian_process import GPSurrogate
 from surmod.test_functions import simulate_data
-from surmod.utils import log_results
+from surmod.utils import log_results, setup_script_logging
 
 
 def parse_arguments():
@@ -134,6 +134,7 @@ def parse_arguments():
 def main():
     """Train and evaluate a GP surrogate on a synthetic test function."""
     args = parse_arguments()
+    setup_script_logging()
     test_function = args.test_function
     kernel = args.kernel
     n_train = args.n_train

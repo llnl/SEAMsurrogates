@@ -29,7 +29,7 @@ import torch
 
 from surmod import data_processing
 from surmod import neural_network as nn
-from surmod.utils import log_results
+from surmod.utils import log_results, setup_script_logging
 
 
 def parse_arguments() -> argparse.Namespace:
@@ -136,6 +136,7 @@ def parse_arguments() -> argparse.Namespace:
 def main() -> None:
     """Train a neural-network surrogate on a dataset and save plots."""
     args = parse_arguments()
+    setup_script_logging()
     dataset = args.dataset
     n_train = args.n_train
     n_test = args.n_test

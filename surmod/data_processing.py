@@ -6,6 +6,7 @@ with the naming pattern <dataset>.csv (e.g., jag_icf.csv, borehole.csv, hst_H.cs
 Column names and dimensions are read from CSV headers.
 """
 
+import logging
 import warnings
 from pathlib import Path
 
@@ -15,6 +16,8 @@ from scipy.spatial import cKDTree  # type: ignore
 from scipy.stats import qmc
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler
+
+logger = logging.getLogger(__name__)
 
 # Paths relative to this file's location
 _MODULE_DIR = Path(__file__).parent
@@ -62,10 +65,14 @@ def load_data(
 
     # Select rows
     if random:
-        print(f"Selecting {n_samples} random samples from the {dataset} dataset.\n")
+        logger.info(
+            "Selecting %s random samples from the %s dataset.\n", n_samples, dataset
+        )
         df = df.sample(n=n_samples, random_state=seed)
     else:
-        print(f"Selecting the first {n_samples} samples from the {dataset} dataset.\n")
+        logger.info(
+            "Selecting the first %s samples from the %s dataset.\n", n_samples, dataset
+        )
         df = df.iloc[:n_samples]
 
     return df
@@ -157,7 +164,7 @@ def split_data(
         )
 
     if LHD:
-        print(
+        logger.info(
             "Using n_train closest points to Latin Hypercube Design for "
             "training points.\n"
         )
@@ -191,10 +198,10 @@ def split_data(
         y_train = y_train.reshape(-1)
         y_test = y_test.reshape(-1)
 
-    print(f"x_train shape: {x_train.shape}")
-    print(f"x_test shape:  {x_test.shape}")
-    print(f"y_train shape: {y_train.shape}")
-    print(f"y_test shape:  {y_test.shape}\n")
+    logger.info("x_train shape: %s", x_train.shape)
+    logger.info("x_test shape:  %s", x_test.shape)
+    logger.info("y_train shape: %s", y_train.shape)
+    logger.info("y_test shape:  %s\n", y_test.shape)
 
     return x_train, x_test, y_train, y_test
 

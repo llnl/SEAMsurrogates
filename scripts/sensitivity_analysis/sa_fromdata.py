@@ -30,7 +30,7 @@ from sklearn.metrics import mean_absolute_error, root_mean_squared_error
 from surmod import data_processing
 from surmod import sensitivity_analysis as sa
 from surmod.gaussian_process import GPSurrogate
-from surmod.utils import log_results
+from surmod.utils import log_results, setup_script_logging
 
 
 def parse_arguments():
@@ -151,6 +151,7 @@ def parse_arguments():
 def main():
     """Run surrogate-based sensitivity analysis on a dataset."""
     args = parse_arguments()
+    setup_script_logging()
     dataset = args.dataset
     scale_x = args.scale_x
     normalize_y = args.normalize_y

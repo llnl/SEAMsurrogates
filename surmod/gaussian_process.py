@@ -4,6 +4,7 @@ Gaussian process surrogate modeling with BoTorch and GPyTorch.
 
 import contextlib
 import copy
+import logging
 import warnings
 from collections.abc import Callable
 from datetime import datetime
@@ -26,6 +27,8 @@ from sklearn.metrics import mean_squared_error, root_mean_squared_error
 
 from surmod import test_functions
 from surmod.utils import save_figure, save_parity_plot
+
+logger = logging.getLogger(__name__)
 
 
 def _validate_bounds(name: str, bounds: tuple[float, float]) -> None:
@@ -185,15 +188,19 @@ def _multistart_fit(
                 output = model(model.train_inputs[0])
                 loss = -mll(output, model.train_targets).item()
         except (RuntimeError, ValueError) as e:
-            print(f"restart {i + 1}/{n_restarts}, failed to evaluate loss: {e}")
+            logger.warning(
+                "restart %d/%d, failed to evaluate loss: %s", i + 1, n_restarts, e
+            )
             for msg in warning_msgs:
-                print(f"  warning: {msg}")
+                logger.warning("  warning: %s", msg)
             continue
 
         if not np.isfinite(loss):
-            print(f"restart {i + 1}/{n_restarts}, loss is not finite, skipping")
+            logger.warning(
+                "restart %d/%d, loss is not finite, skipping", i + 1, n_restarts
+            )
             for msg in warning_msgs:
-                print(f"  warning: {msg}")
+                logger.warning("  warning: %s", msg)
             continue
 
         if fit_failed:
@@ -203,10 +210,12 @@ def _multistart_fit(
         else:
             status = "OK"
 
-        print(f"restart {i + 1}/{n_restarts}, loss={loss:.6f}, status={status}")
+        logger.info(
+            "restart %d/%d, loss=%.6f, status=%s", i + 1, n_restarts, loss, status
+        )
 
         for msg in warning_msgs:
-            print(f"  warning: {msg}")
+            logger.warning("  warning: %s", msg)
 
         if loss < best_loss:
             best_loss = loss
@@ -439,7 +448,7 @@ class GPSurrogate:
 
         self.model = best_model
         self.mll = best_mll
-        print(f"best loss: {best_loss:.6f}")
+        logger.info("best loss: %.6f", best_loss)
         self.model.eval()
         self.mll.eval()
 
@@ -851,7 +860,8 @@ class GPSurrogate:
         ax.set_xlabel("x1")
         ax.set_ylabel("x2")
         ax.set_title("\n".join(title_lines))
-        legend = ax.legend(loc="upper right")
+        # White text is readable on the dark colormap only without a legend frame.
+        legend = ax.legend(loc="upper right", frameon=False)
         for text in legend.get_texts():
             text.set_color("white")
 

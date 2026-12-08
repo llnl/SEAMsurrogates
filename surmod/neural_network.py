@@ -2,6 +2,7 @@
 Functions for neural network surrogates.
 """
 
+import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -16,6 +17,8 @@ from torch import nn, optim
 from torch.utils.data import DataLoader, TensorDataset
 
 from surmod.utils import save_figure, save_parity_plot
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -213,13 +216,15 @@ def train(
 
         # Print the loss every 10 epochs
         if (epoch + 1) % 10 == 0:
-            print(
-                f"Epoch [{epoch + 1}/{n_epochs}], "
-                f"Training Loss (MSE): {avg_train_loss:.5f}, "
-                f"Testing Loss (MSE): {test_loss.item():.5f}"
+            logger.info(
+                "Epoch [%d/%d], Training Loss (MSE): %.5f, Testing Loss (MSE): %.5f",
+                epoch + 1,
+                n_epochs,
+                avg_train_loss,
+                test_loss.item(),
             )
 
-    print("Training finished!\n")
+    logger.info("Training finished!\n")
 
     return model, train_losses, test_losses
 

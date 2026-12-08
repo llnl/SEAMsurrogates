@@ -2,6 +2,7 @@
 Bayesian optimization for sequential function optimization.
 """
 
+import logging
 from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
@@ -24,6 +25,8 @@ from surmod.gaussian_process import GPSurrogate
 from surmod.space_fill_design import generate_initial_design
 from surmod.test_functions import load_test_function, sample_parabola
 from surmod.utils import save_figure
+
+logger = logging.getLogger(__name__)
 
 
 def sample_data(
@@ -501,9 +504,9 @@ class SyntheticBayesianOptimizer(BaseBayesianOptimizer):
         try:
             y_tensor = synthetic_function(x_tensor)
         except ValueError:
-            print("Objective bounds low :", bounds[0])
-            print("Objective bounds high:", bounds[1])
-            print("Tried x_next        :", x_next)
+            logger.error("Objective bounds low : %s", bounds[0])
+            logger.error("Objective bounds high: %s", bounds[1])
+            logger.error("Tried x_next        : %s", x_next)
             raise
 
         return y_tensor.detach().cpu().numpy().reshape(-1)

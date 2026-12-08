@@ -38,3 +38,27 @@ def test_parity_plot_rejects_interval_bounds_with_wrong_shape(tmp_path):
             tmp_path / "parity.png",
             interval_bounds=(np.array([0.0]), np.array([3.0, 3.0])),
         )
+
+
+def test_parity_plot_does_not_change_global_matplotlib_style(tmp_path):
+    import matplotlib.pyplot as plt
+
+    values = np.arange(5.0)
+    before = dict(plt.rcParams)
+
+    save_parity_plot(values, values + 0.1, tmp_path / "parity.png")
+
+    assert dict(plt.rcParams) == before
+
+
+def test_library_modules_log_through_logging_instead_of_printing(
+    tmp_path, caplog, capsys
+):
+    import logging
+
+    values = np.arange(5.0)
+    with caplog.at_level(logging.INFO, logger="surmod.utils"):
+        save_parity_plot(values, values + 0.1, tmp_path / "parity.png")
+
+    assert "Figure saved to" in caplog.text
+    assert capsys.readouterr().out == ""

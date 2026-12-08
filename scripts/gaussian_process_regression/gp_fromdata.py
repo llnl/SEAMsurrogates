@@ -29,7 +29,7 @@ from sklearn.metrics import mean_absolute_error, root_mean_squared_error
 
 from surmod import data_processing
 from surmod.gaussian_process import GPSurrogate
-from surmod.utils import log_results
+from surmod.utils import log_results, setup_script_logging
 
 
 def parse_arguments():
@@ -147,6 +147,7 @@ def parse_arguments():
 def main():
     """Train and evaluate a GP surrogate on a dataset."""
     args = parse_arguments()
+    setup_script_logging()
     dataset = args.dataset
     n_train = args.n_train
     n_test = args.n_test
