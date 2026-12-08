@@ -2,7 +2,7 @@
 Sensitivity analysis for surrogate models.
 """
 
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 
@@ -15,27 +15,6 @@ from surmod.test_functions import (
     get_input_spec,
 )
 from surmod.utils import save_figure
-
-
-def load_test_settings(
-    test_function: str,
-) -> tuple[int, Callable[[np.ndarray, float, float, float], np.ndarray]]:
-    """
-    Load the test function and its input dimension for simulating data.
-
-    Args:
-        test_function: Name of the test function to load.
-            Must be one of 'parabola', 'otlcircuit', 'wingweight', or 'piston'.
-
-    Returns:
-        A tuple containing the input dimension and the function used to
-        simulate data.
-
-    Raises:
-        ValueError: If the provided test_function is not recognized.
-    """
-    out_dim, function, _ = get_input_spec(test_function)
-    return out_dim, function
 
 
 def simulate_sa_data(
