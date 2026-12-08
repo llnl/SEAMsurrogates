@@ -656,7 +656,9 @@ def simulate_data(
 
     # Sample random data from test function
     rng = np.random.default_rng(seed)
-    x_data = rng.uniform(bounds_low, bounds_high, size=(n_total, 2))
+    x_data = rng.uniform(
+        bounds_low, bounds_high, size=(n_total, synthetic_function.dim)
+    )
     y_data = np.array(synthetic_function(torch.tensor(x_data)))
 
     # Split data into training and testing sets
