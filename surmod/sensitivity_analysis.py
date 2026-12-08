@@ -9,11 +9,8 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 import seaborn as sns
-from sklearn.model_selection import train_test_split
 
-from surmod.test_functions import (
-    get_input_spec,
-)
+from surmod.test_functions import get_input_spec, sample_and_split
 from surmod.utils import save_figure
 
 
@@ -46,33 +43,13 @@ def simulate_sa_data(
         TypeError: If ``function_kwargs`` does not match the test function's
             parameters, for example when ``parabola`` is missing ``beta1``.
     """
-    if n_train < 1 or n_test < 1:
-        raise ValueError(
-            f"n_train and n_test must each be at least 1, got {n_train} and {n_test}."
-        )
-
-    # Set-up simulation
-    n_total = n_train + n_test
-    out_dim, test_function_callable, bounds_list = get_input_spec(test_function)
+    _, test_function_callable, bounds_list = get_input_spec(test_function)
     bounds = np.array(bounds_list, dtype=float)
-    bounds_low = bounds[:, 0]
-    bounds_high = bounds[:, 1]
 
-    # Sample random data from test function
-    rng = np.random.default_rng(seed)
-    x_data = rng.uniform(bounds_low, bounds_high, size=(n_total, out_dim))
-    y_data = test_function_callable(x_data, **function_kwargs)
+    def evaluate(x: np.ndarray) -> np.ndarray:
+        return test_function_callable(x, **function_kwargs)
 
-    # Split data into training and testing sets
-    y_data = np.asarray(y_data).reshape(-1)
-    x_train, x_test, y_train, y_test = train_test_split(
-        x_data,
-        y_data,
-        train_size=n_train,
-        random_state=seed,
-    )
-
-    return x_train, x_test, y_train, y_test
+    return sample_and_split(evaluate, bounds[:, 0], bounds[:, 1], n_train, n_test, seed)
 
 
 def sobol_plot(

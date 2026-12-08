@@ -623,6 +623,57 @@ def sample_parabola(
     return np.array(samples)
 
 
+def sample_and_split(
+    evaluate: Callable[[npt.NDArray], npt.NDArray],
+    bounds_low: npt.ArrayLike,
+    bounds_high: npt.ArrayLike,
+    n_train: int,
+    n_test: int,
+    seed: int = 42,
+) -> tuple[npt.NDArray, npt.NDArray, npt.NDArray, npt.NDArray]:
+    """
+    Sample uniformly within bounds, evaluate a function, and split the data.
+
+    Args:
+        evaluate: Function that maps inputs of shape ``(n_samples, n_dim)`` to
+            outputs with ``n_samples`` entries.
+        bounds_low: Lower bound for each input dimension.
+        bounds_high: Upper bound for each input dimension.
+        n_train: Number of training samples to generate.
+        n_test: Number of testing samples to generate.
+        seed: Random seed for reproducibility.
+
+    Returns:
+        A tuple ``(x_train, x_test, y_train, y_test)`` of inputs and flat
+        outputs.
+
+    Raises:
+        ValueError: If n_train or n_test is less than 1.
+    """
+    if n_train < 1 or n_test < 1:
+        raise ValueError(
+            f"n_train and n_test must each be at least 1, got {n_train} and {n_test}."
+        )
+
+    bounds_low = np.asarray(bounds_low, dtype=float)
+    bounds_high = np.asarray(bounds_high, dtype=float)
+
+    # Sample random data from the function
+    rng = np.random.default_rng(seed)
+    x_data = rng.uniform(
+        bounds_low, bounds_high, size=(n_train + n_test, len(bounds_low))
+    )
+    y_data = np.asarray(evaluate(x_data)).reshape(-1)
+
+    # Split data into training and testing sets
+    return train_test_split(
+        x_data,
+        y_data,
+        train_size=n_train,
+        random_state=seed,
+    )
+
+
 def simulate_data(
     test_function: str,
     n_train: int,
@@ -648,30 +699,10 @@ def simulate_data(
         ValueError: If n_train or n_test is less than 1, or if the specified
             test function name is not recognized.
     """
-    if n_train < 1 or n_test < 1:
-        raise ValueError(
-            f"n_train and n_test must each be at least 1, got {n_train} and {n_test}."
-        )
-
-    # Set-up simulation
-    n_total = n_train + n_test
     synthetic_function = load_test_function(test_function)
-    bounds_low = [b[0] for b in synthetic_function._bounds]
-    bounds_high = [b[1] for b in synthetic_function._bounds]
+    bounds = np.array(synthetic_function._bounds, dtype=float).T
 
-    # Sample random data from test function
-    rng = np.random.default_rng(seed)
-    x_data = rng.uniform(
-        bounds_low, bounds_high, size=(n_total, synthetic_function.dim)
-    )
-    y_data = np.array(synthetic_function(torch.tensor(x_data)))
+    def evaluate(x: npt.NDArray) -> npt.NDArray:
+        return synthetic_function(torch.as_tensor(x)).detach().numpy()
 
-    # Split data into training and testing sets
-    x_train, x_test, y_train, y_test = train_test_split(
-        x_data,
-        y_data,
-        train_size=n_train,
-        random_state=seed,
-    )
-
-    return x_train, x_test, y_train, y_test
+    return sample_and_split(evaluate, bounds[0], bounds[1], n_train, n_test, seed)
