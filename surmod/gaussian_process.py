@@ -690,8 +690,7 @@ class GPSurrogate:
         x_train_plot = self.x_train.detach().cpu().numpy()
         y_train_plot = self.y_train.squeeze(-1).detach().cpu().numpy()
 
-        likelihood: Any = self.model.likelihood
-        alpha_like = float(likelihood.noise.detach().cpu().item())
+        noise_line = self._noise_title_line()
 
         fig = plt.figure()
         ax = fig.add_subplot(111, projection="3d")
@@ -719,7 +718,7 @@ class GPSurrogate:
         title_lines = [
             f"{test_function} Test Function and GP Mean",
             f"Training samples: {len(x_train_plot)}",
-            f"Alpha: {alpha_like}",
+            noise_line,
             f"kernel: {self.get_fitted_kernel_label()}",
             f"Scale_x: {self.scale_x}",
             f"Normalize_y: {self.scale_outputs}",
@@ -772,8 +771,7 @@ class GPSurrogate:
 
         x_train_plot = self.x_train.detach().cpu().numpy()
 
-        likelihood: Any = self.model.likelihood
-        alpha_like = float(likelihood.noise.detach().cpu().item())
+        noise_line = self._noise_title_line()
 
         fig, ax = plt.subplots(figsize=(8, 6))
         ax.grid(False)
@@ -798,7 +796,7 @@ class GPSurrogate:
         title_lines = [
             f"{test_function} GP Predictive Standard Deviation",
             f"Training samples: {len(x_train_plot)}",
-            f"Alpha: {alpha_like}",
+            noise_line,
             f"kernel: {self.get_fitted_kernel_label()}",
             f"Scale_x: {self.scale_x}",
             f"Normalize_y: {self.scale_outputs}",
@@ -818,6 +816,19 @@ class GPSurrogate:
         path_to_plot = plots_dir / f"{test_function}_gp_std_dev_{timestamp}.png"
         plt.tight_layout()
         save_figure(fig, path_to_plot)
+
+    def _noise_title_line(self) -> str:
+        """
+        Return a plot-title line for the fitted likelihood noise variance.
+
+        The likelihood noise is the variance of the Gaussian observation noise.
+        It is in standardized output units when ``scale_outputs`` is True, so the
+        line says so.
+        """
+        likelihood: Any = self.model.likelihood  # type: ignore[union-attr]
+        noise = float(likelihood.noise.detach().cpu().item())
+        units = " (standardized units)" if self.scale_outputs else ""
+        return f"Noise variance{units}: {noise}"
 
     def get_fitted_parameters(self) -> dict[str, Any]:
         """
