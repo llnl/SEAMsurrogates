@@ -66,7 +66,7 @@ def sample_data(
             **design_kwargs,
         )
 
-    x_tensor = torch.as_tensor(x_data, dtype=torch.float32)
+    x_tensor = torch.as_tensor(x_data, dtype=torch.float64)
     y_tensor = synthetic_function(x_tensor)
 
     x_sample = x_tensor.detach().cpu().numpy()

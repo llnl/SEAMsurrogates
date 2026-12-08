@@ -242,7 +242,7 @@ class Borehole_synth_test_func(SyntheticTestFunction):
         """
         # Convert numpy to torch if needed
         if isinstance(X, np.ndarray):
-            X = torch.from_numpy(X.astype(np.float32))
+            X = torch.from_numpy(X.astype(np.float64))
 
         if not isinstance(X, torch.Tensor):
             raise TypeError("Input must be a torch.Tensor or numpy.ndarray.")
