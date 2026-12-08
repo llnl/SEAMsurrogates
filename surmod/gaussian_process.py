@@ -676,9 +676,13 @@ class GPSurrogate:
         x1_grid, x2_grid = np.meshgrid(x1, x2)
         x_grid = np.vstack([x1_grid.ravel(), x2_grid.ravel()]).T
 
-        y_grid = np.array(
-            [synthetic_function(torch.tensor(x)) for x in x_grid]
-        ).reshape(x1_grid.shape)
+        y_grid = (
+            synthetic_function(torch.as_tensor(x_grid))
+            .detach()
+            .cpu()
+            .numpy()
+            .reshape(x1_grid.shape)
+        )
 
         mu, _ = self.predict(x_grid)
         mu = mu.reshape(x1_grid.shape)
