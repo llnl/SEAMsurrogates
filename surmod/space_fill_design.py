@@ -1,5 +1,4 @@
 import numpy as np
-from scipy.stats import qmc
 
 
 def _scale_to_bounds(x_unit: np.ndarray, bounds_low, bounds_high) -> np.ndarray:
@@ -291,50 +290,6 @@ def maximin_sa_lhd(
     if return_history:
         return result
     return best_design
-
-
-def random_design(bounds_low, bounds_high, n_samples: int, seed: int):
-    """
-    Generate uniformly distributed random design points within bounds.
-
-    Args:
-        bounds_low: Lower bound for each dimension.
-        bounds_high: Upper bound for each dimension.
-        n_samples: Number of design points to generate.
-        seed: Random seed for reproducibility.
-
-    Returns:
-        Array of shape ``(n_samples, n_dimensions)`` containing the sampled
-        design points.
-    """
-    rng = np.random.default_rng(seed)
-    bounds_low = np.asarray(bounds_low, dtype=float)
-    bounds_high = np.asarray(bounds_high, dtype=float)
-    return rng.uniform(bounds_low, bounds_high, size=(n_samples, len(bounds_low)))
-
-
-def latin_hypercube_design(bounds_low, bounds_high, n_samples: int, seed: int):
-    """
-    Generate a Latin hypercube design scaled to specified bounds.
-
-    Args:
-        bounds_low: Lower bound for each dimension.
-        bounds_high: Upper bound for each dimension.
-        n_samples: Number of design points to generate.
-        seed: Random seed for reproducibility.
-
-    Returns:
-        Array of shape ``(n_samples, n_dimensions)`` containing the scaled
-        Latin hypercube design.
-    """
-    bounds_low = np.asarray(bounds_low, dtype=float)
-    bounds_high = np.asarray(bounds_high, dtype=float)
-    dim = len(bounds_low)
-
-    # SciPy's stubs only list ``rng``, but ``seed`` is still accepted.
-    sampler = qmc.LatinHypercube(d=dim, seed=seed)  # type: ignore
-    x_unit = sampler.random(n=n_samples)
-    return qmc.scale(x_unit, bounds_low, bounds_high)
 
 
 def generate_initial_design(
