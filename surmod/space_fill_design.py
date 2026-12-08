@@ -198,10 +198,12 @@ def maximin_sa_lhd(
             optimization diagnostics. Otherwise, return only the design.
 
     Returns:
-        Either the optimized design scaled to the specified bounds, or a
-        dictionary containing the design, initial design, annealing
-        parameters, criterion history, temperature history, acceptance
-        probabilities, and final quality metrics.
+        Either the optimized design scaled to the specified bounds, or, with
+        ``return_history=True``, a dictionary with the keys ``design``,
+        ``initial_design``, the annealing parameters (``T0``, ``c``, ``it``, ``p``,
+        ``profile``), the per-iteration histories ``crit_values``,
+        ``temp_values`` and ``proba_values``, and the final quality metrics
+        ``phi_p_best`` and ``mindist_best``.
     """
     rng = np.random.default_rng(seed)
     bounds_low = np.asarray(bounds_low, dtype=float)
@@ -274,16 +276,16 @@ def maximin_sa_lhd(
 
     result = {
         "design": best_design,
-        "InitialDesign": _scale_to_bounds(initial_unit, bounds_low, bounds_high),
+        "initial_design": _scale_to_bounds(initial_unit, bounds_low, bounds_high),
         "T0": T0,
         "c": c,
         "it": it,
         "p": p,
         "profile": profile,
-        "critValues": np.asarray(crit_values, dtype=float),
-        "tempValues": np.asarray(temp_values, dtype=float),
-        "probaValues": np.asarray(proba_values, dtype=float),
-        "phiP_best": float(best_phi),
+        "crit_values": np.asarray(crit_values, dtype=float),
+        "temp_values": np.asarray(temp_values, dtype=float),
+        "proba_values": np.asarray(proba_values, dtype=float),
+        "phi_p_best": float(best_phi),
         "mindist_best": mindist_criterion(best_unit),
     }
 

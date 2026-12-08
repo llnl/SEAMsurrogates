@@ -65,9 +65,9 @@ def test_maximin_sa_lhd_reports_the_score_of_the_design_it_returns(jitter, seed)
     )
 
     assert isinstance(result, dict)
-    assert phi_p_criterion(result["design"]) == pytest.approx(result["phiP_best"])
-    assert phi_p_criterion(result["InitialDesign"]) == pytest.approx(
-        result["critValues"][0]
+    assert phi_p_criterion(result["design"]) == pytest.approx(result["phi_p_best"])
+    assert phi_p_criterion(result["initial_design"]) == pytest.approx(
+        result["crit_values"][0]
     )
 
 
@@ -90,7 +90,7 @@ def test_maximin_sa_lhd_does_not_make_the_design_worse():
     )
 
     assert isinstance(result, dict)
-    assert result["phiP_best"] <= result["critValues"][0]
+    assert result["phi_p_best"] <= result["crit_values"][0]
 
 
 def test_generate_initial_design_rejects_return_history():
