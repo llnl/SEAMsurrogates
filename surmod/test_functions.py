@@ -579,7 +579,7 @@ def sample_parabola(
     bounds_high: float | Sequence[float] | npt.NDArray,
     input_size: int,
     radius: float = 7,
-    seed: int = 1,
+    seed: int = 42,
 ) -> npt.NDArray:
     """
     Generate samples for parabola test function with norm > radius constraint.
@@ -593,7 +593,7 @@ def sample_parabola(
         bounds_high: Upper bounds for each dimension.
         input_size: Input dimension.
         radius: Minimum L2 norm constraint (default: 7).
-        seed: Random seed (default: 1).
+        seed: Random seed.
 
     Returns:
         Array of shape (n_init, input_size) with all samples having norm > radius.
@@ -627,7 +627,7 @@ def simulate_data(
     test_function: str,
     n_train: int,
     n_test: int,
-    seed: int = 1,
+    seed: int = 42,
 ):
     """
     Simulate training and testing data from a specified test function.

@@ -474,9 +474,9 @@ def main():
                     epochs,
                     lr,
                     batch_size,
-                    seed,
-                    initialize_weights_normal,
-                    activation,
+                    initialize_weights_normal=initialize_weights_normal,
+                    seed=seed,
+                    activation=activation,
                 )
 
                 # Store losses by the actual hyperparameter values.
@@ -511,9 +511,9 @@ def main():
             epochs,
             learning_rate,
             batch_size,
-            seed,
-            initialize_weights_normal,
-            activation,
+            initialize_weights_normal=initialize_weights_normal,
+            seed=seed,
+            activation=activation,
         )
         elapsed_time = time.time() - start_time
 

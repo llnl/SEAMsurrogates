@@ -534,3 +534,25 @@ def test_plot_back_transforms_log_outputs_and_keeps_coverage(
     assert _coverage_from_plot(
         monkeypatch, gp, inverse_transform=np.exp
     ) == pytest.approx(gp.evaluate()["coverage"])
+
+
+def test_gp_fit_without_a_seed_is_reproducible_and_uses_the_default_seed(train_data):
+    x_train, y_train = train_data
+
+    def fitted_lengthscale(**kwargs):
+        gp = GPSurrogate(
+            x_train=x_train, y_train=y_train, optimization_restarts=2, **kwargs
+        )
+        gp.fit()
+        return gp.get_fitted_parameters()["lengthscale"]
+
+    # Different global states, no seed given: the default seed makes the fit repeat.
+    np.random.seed(1)
+    torch.manual_seed(1)
+    first = fitted_lengthscale()
+    np.random.seed(2)
+    torch.manual_seed(2)
+    second = fitted_lengthscale()
+
+    assert first == second
+    assert first == fitted_lengthscale(seed=42)

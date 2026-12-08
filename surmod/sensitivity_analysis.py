@@ -22,7 +22,7 @@ def simulate_sa_data(
     n_train: int,
     n_test: int,
     *,
-    seed: int = 1,
+    seed: int = 42,
     **function_kwargs: float,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """

@@ -2,7 +2,6 @@
 Gaussian process surrogate modeling with BoTorch and GPyTorch.
 """
 
-import contextlib
 import copy
 import logging
 import warnings
@@ -95,7 +94,7 @@ def _sample_log_uniform(
 def fit_gpytorch_mll_multistart(
     build_model_and_mll,
     n_restarts: int = 10,
-    seed: int | None = None,
+    seed: int = 42,
 ) -> tuple[SingleTaskGP, ExactMarginalLogLikelihood, float]:
     """
     Fit a Gaussian process marginal log likelihood from multiple random starts.
@@ -108,7 +107,7 @@ def fit_gpytorch_mll_multistart(
         build_model_and_mll: Callable that returns a newly initialized
             ``(model, mll)`` pair.
         n_restarts: Number of independent fitting attempts. Defaults to 10.
-        seed: Optional random seed for reproducible initialization.
+        seed: Random seed for reproducible initialization.
 
     Raises:
         RuntimeError: If all fitting attempts fail or produce non-finite losses.
@@ -120,10 +119,8 @@ def fit_gpytorch_mll_multistart(
     # Seed an isolated generator, and scope the torch seed to this call, so fitting
     # reproduces for a given seed without changing the caller's global random state.
     rng = np.random.RandomState(seed)
-    with contextlib.ExitStack() as stack:
-        if seed is not None:
-            stack.enter_context(torch.random.fork_rng(devices=[]))
-            torch.manual_seed(seed)
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(seed)
         return _multistart_fit(build_model_and_mll, n_restarts, rng)
 
 
@@ -282,7 +279,7 @@ class GPSurrogate:
         outputscale_bounds: tuple[float, float] = (1e-3, 1e3),
         optimization_restarts: int = 3,
         fixed_noise: float | None = None,
-        seed: int | None = None,
+        seed: int = 42,
     ) -> None:
         """
         Initialize the GP surrogate model.
@@ -334,7 +331,7 @@ class GPSurrogate:
         self.scale_x: bool = scale_x
         self.scale_outputs: bool = scale_outputs
         self.optimization_restarts: int = optimization_restarts
-        self.seed: int | None = seed
+        self.seed: int = seed
         self.model: SingleTaskGP | None = None
         self.mll: ExactMarginalLogLikelihood | None = None
         _validate_bounds("lengthscale_bounds", lengthscale_bounds)

@@ -42,3 +42,34 @@ def test_parabola_reports_its_optimum_for_any_dimension():
 
         assert function.optimal_value == 0.0
         assert function._optimizers == [(0.0,) * dim]
+
+
+def test_library_functions_that_default_a_seed_default_to_42():
+    import inspect
+
+    from surmod import (
+        bayesian_optimization,
+        gaussian_process,
+        neural_network,
+        sensitivity_analysis,
+        space_fill_design,
+        test_functions,
+    )
+
+    functions = [
+        test_functions.sample_parabola,
+        test_functions.simulate_data,
+        sensitivity_analysis.simulate_sa_data,
+        bayesian_optimization.sample_data,
+        bayesian_optimization.select_initial_dataset_indices,
+        gaussian_process.fit_gpytorch_mll_multistart,
+        gaussian_process.GPSurrogate.__init__,
+        bayesian_optimization.BaseBayesianOptimizer.__init__,
+        bayesian_optimization.DatasetBayesianOptimizer.__init__,
+        neural_network.train,
+        space_fill_design.maximin_sa_lhd,
+        space_fill_design.generate_initial_design,
+    ]
+    for function in functions:
+        default = inspect.signature(function).parameters["seed"].default
+        assert default == 42, f"{function.__qualname__} defaults seed to {default!r}"

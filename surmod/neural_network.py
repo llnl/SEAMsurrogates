@@ -124,8 +124,9 @@ def train(
     n_epochs: int,
     learning_rate: float,
     batch_size: int,
-    seed: int,
+    *,
     initialize_weights_normal: bool,
+    seed: int = 42,
     activation: str = "relu",
 ) -> tuple[nn.Module, list[float], list[float]]:
     """
@@ -142,10 +143,11 @@ def train(
         n_epochs: Number of epochs to train the network.
         learning_rate: Learning rate for the optimizer.
         batch_size: Number of samples per training batch.
-        seed: Random seed for reproducibility.
         initialize_weights_normal: If ``True``, initialize weights with a
-            normal distribution.
-        activation: Activation function to use. Supported: 'relu', 'sigmoid', 'tanh'.
+            normal distribution. Keyword-only.
+        seed: Random seed for reproducibility. Keyword-only.
+        activation: Activation function to use. Supported: 'relu', 'sigmoid',
+            'tanh'. Keyword-only.
 
     Returns:
         A tuple containing the trained model, training losses per epoch, and

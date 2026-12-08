@@ -165,7 +165,7 @@ def maximin_sa_lhd(
     bounds_low,
     bounds_high,
     n_samples: int,
-    seed: int,
+    seed: int = 42,
     T0: float = 10.0,
     c: float = 0.95,
     it: int = 2000,
@@ -298,7 +298,7 @@ def generate_initial_design(
     bounds_low,
     bounds_high,
     n_samples: int,
-    seed: int,
+    seed: int = 42,
     method: str = "random",
     **kwargs,
 ):

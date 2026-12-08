@@ -36,7 +36,7 @@ def sample_data(
     n_init: int,
     input_size: int = 2,
     init_design: str = "random",
-    seed: int = 1,
+    seed: int = 42,
     **design_kwargs,
 ) -> tuple[np.ndarray, np.ndarray]:
     """
@@ -49,7 +49,7 @@ def sample_data(
         n_init: Number of initial points.
         input_size: Input dimension.
         init_design: One of 'random', 'lhd', 'maximin_lhd'.
-        seed: Random seed (default: 1).
+        seed: Random seed.
         design_kwargs: Extra kwargs forwarded to generate_initial_design().
 
     Returns:
