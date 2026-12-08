@@ -183,10 +183,6 @@ def main() -> None:
             f"n_init + n_iter ({n_init + n_iter}) exceeds dataset size ({len(df)})."
         )
 
-    data = df.to_numpy()
-    x = data[:, :-1]
-    y = data[:, -1]
-
     # Keep maximin-LHD settings internal, not exposed on CLI
     if args.init_design == "maximin_lhd":
         init_design_kwargs = {
@@ -230,12 +226,12 @@ def main() -> None:
             kwargs["beta"] = args.beta
 
         optimizer = bo.DatasetBayesianOptimizer(
-            x_init=x,
-            y_init=y,
+            df=df,
+            n_init=n_init,
             kernel=kernel,
             **kwargs,
         )
-        max_y_history = optimizer.bayes_opt(df, n_init)[2]
+        max_y_history = optimizer.bayes_opt()[2]
 
         optimizers[acq_func] = optimizer
         max_y_histories[acq_func] = max_y_history

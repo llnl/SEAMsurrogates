@@ -180,8 +180,6 @@ def run_bayesian_optimization(
         Snapshot dictionaries returned by ``bopt.step(...)`` for each
         acquisition iteration.
     """
-    bopt.y_max_history = np.array([np.max(bopt.y_all_data)], dtype=float)
-
     for i in range(bopt.n_acquire):
         snapshot = bopt.step(
             x_grid=x_grid,

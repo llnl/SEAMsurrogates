@@ -195,3 +195,100 @@ def test_each_iteration_uses_a_different_seed_but_runs_repeat():
 
     assert len(set(seeds)) == 3
     assert seeds[0] == 42
+
+
+def _dataset(n_rows=40):
+    import pandas as pd
+
+    rng = np.random.default_rng(0)
+    x = rng.uniform(size=(n_rows, 2))
+    y = -np.sum((x - 0.5) ** 2, axis=1)
+    return pd.DataFrame(np.column_stack([x, y]), columns=["x0", "x1", "y"])
+
+
+def _dataset_optimizer(acquisition="EI", n_init=5, n_acquire=3, df=None):
+    return bo.DatasetBayesianOptimizer(
+        df=_dataset() if df is None else df,
+        n_init=n_init,
+        acquisition_function=acquisition,
+        n_acquire=n_acquire,
+        optimization_restarts=1,
+        seed=3,
+    )
+
+
+@pytest.mark.parametrize("acquisition", ["EI", "random"])
+def test_dataset_step_never_selects_the_same_row_twice(acquisition):
+    optimizer = _dataset_optimizer(acquisition, n_acquire=6)
+    initial_rows = {tuple(row) for row in optimizer.x_init}
+
+    picked = [optimizer.step()["selected_index"] for _ in range(6)]
+
+    assert len(set(picked)) == 6
+    # Nothing acquired duplicates an initial row either.
+    acquired_rows = {tuple(row) for row in optimizer.x_acquired}
+    assert not acquired_rows & initial_rows
+    assert len(optimizer.remaining_indices) == 40 - 5 - 6
+
+
+def test_dataset_step_raises_once_the_dataset_is_exhausted():
+    optimizer = _dataset_optimizer("random", n_init=3, df=_dataset(5), n_acquire=5)
+
+    optimizer.step()
+    optimizer.step()
+
+    with pytest.raises(ValueError, match="No dataset rows remain"):
+        optimizer.step()
+
+
+def test_bayes_opt_stops_early_when_the_dataset_runs_out():
+    optimizer = _dataset_optimizer("random", n_init=3, df=_dataset(5), n_acquire=10)
+
+    _x_all, y_all, history = optimizer.bayes_opt()
+
+    assert len(y_all) == 5
+    assert len(history) == 3
+
+
+def test_dataset_bayes_opt_can_be_repeated_from_the_initial_design():
+    optimizer = _dataset_optimizer("random")
+
+    first = optimizer.bayes_opt()[1].copy()
+    second = optimizer.bayes_opt()[1].copy()
+
+    np.testing.assert_array_equal(first, second)
+
+
+@pytest.mark.parametrize("n_init", [0, 41])
+def test_dataset_optimizer_rejects_an_invalid_n_init(n_init):
+    with pytest.raises(ValueError, match="n_init"):
+        _dataset_optimizer(n_init=n_init)
+
+
+def test_dataset_optimizer_rejects_an_invalid_acquisition_before_selecting_rows():
+    with pytest.raises(ValueError, match="Invalid acquisition function 'EIX'"):
+        _dataset_optimizer("EIX")
+
+
+def test_step_driven_history_includes_the_initial_best_value():
+    n_steps = 3
+    dataset = _dataset_optimizer("random", n_acquire=n_steps)
+    for _ in range(n_steps):
+        dataset.step()
+
+    x_init, y_init = _initial_data()
+    synthetic = bo.SyntheticBayesianOptimizer(
+        test_function="branin",
+        x_init=x_init,
+        y_init=y_init,
+        acquisition_function="random",
+        n_acquire=n_steps,
+        seed=1,
+    )
+    for _ in range(n_steps):
+        synthetic.step()
+
+    for optimizer, y_start in ((dataset, dataset.y_init), (synthetic, y_init)):
+        assert len(optimizer.y_max_history) == n_steps + 1
+        assert optimizer.y_max_history[0] == np.max(y_start)
+        assert np.all(np.diff(optimizer.y_max_history) >= 0)
