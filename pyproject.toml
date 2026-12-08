@@ -50,6 +50,9 @@ packages = ["surmod"]
 [tool.setuptools.package-data]
 surmod = ["data/*.csv"]
 
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
 [tool.ruff]
 line-length = 88
 
