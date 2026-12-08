@@ -19,6 +19,7 @@ from botorch.acquisition.analytic import (
 )
 from botorch.optim import optimize_acqf
 
+from surmod.data_processing import nearest_unique_rows
 from surmod.gaussian_process import GPSurrogate
 from surmod.space_fill_design import generate_initial_design
 from surmod.test_functions import load_test_function, sample_parabola
@@ -145,19 +146,7 @@ def select_initial_dataset_indices(
         **design_kwargs,
     )
 
-    remaining = set(range(n_rows))
-    selected = []
-
-    for target in targets:
-        remaining_list = np.sort(list(remaining))
-        x_remaining = x[remaining_list]
-        dists = np.linalg.norm(x_remaining - target, axis=1)
-        best_local_idx = np.argmin(dists)
-        chosen_idx = int(remaining_list[best_local_idx])
-        selected.append(chosen_idx)
-        remaining.remove(chosen_idx)
-
-    return np.array(selected, dtype=int)
+    return nearest_unique_rows(x, targets)
 
 
 ACQUISITION_FUNCTIONS = ("EI", "PI", "UCB", "PV", "random")

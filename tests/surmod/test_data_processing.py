@@ -3,7 +3,7 @@ import pandas as pd
 import pytest
 from scipy.stats import qmc
 
-from surmod.data_processing import split_data
+from surmod.data_processing import nearest_unique_rows, split_data
 
 
 def _make_df(n_rows: int, n_features: int = 3, seed: int = 0) -> pd.DataFrame:
@@ -140,3 +140,35 @@ def test_split_data_accepts_a_single_training_point(lhd):
 
     assert x_train.shape[0] == 1
     assert x_test.shape[0] == 19
+
+
+def test_nearest_unique_rows_matches_each_target_to_its_nearest_row():
+    x = np.array([[0.0], [1.0], [2.0], [10.0]])
+    targets = np.array([[0.1], [9.0], [1.9]])
+
+    np.testing.assert_array_equal(nearest_unique_rows(x, targets), [0, 3, 2])
+
+
+def test_nearest_unique_rows_never_reuses_a_row():
+    # Both targets are nearest to row 0, so the second must take the next free row.
+    x = np.array([[0.0], [1.0], [5.0]])
+    targets = np.array([[0.0], [0.1]])
+
+    selected = nearest_unique_rows(x, targets)
+
+    np.testing.assert_array_equal(selected, [0, 1])
+
+
+def test_nearest_unique_rows_can_use_every_row():
+    rng = np.random.default_rng(0)
+    x = rng.uniform(size=(25, 3))
+    targets = rng.uniform(size=(25, 3))
+
+    selected = nearest_unique_rows(x, targets)
+
+    assert sorted(selected.tolist()) == list(range(25))
+
+
+def test_nearest_unique_rows_rejects_more_targets_than_rows():
+    with pytest.raises(ValueError, match="without reuse"):
+        nearest_unique_rows(np.zeros((2, 1)), np.zeros((3, 1)))
