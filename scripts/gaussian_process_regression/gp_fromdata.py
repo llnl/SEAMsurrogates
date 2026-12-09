@@ -102,6 +102,7 @@ def parse_arguments():
     )
 
     gp_options.add_argument(
+        "-sx",
         "--scale-x",
         action=argparse.BooleanOptionalAction,
         default=True,

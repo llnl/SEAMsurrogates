@@ -122,6 +122,7 @@ def parse_arguments() -> argparse.Namespace:
         help="Use isotropic kernel (single lengthscale for all inputs).",
     )
     bo_options.add_argument(
+        "-sx",
         "--scale-x",
         action=argparse.BooleanOptionalAction,
         default=True,
