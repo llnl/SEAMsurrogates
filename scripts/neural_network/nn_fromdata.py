@@ -116,7 +116,7 @@ def parse_arguments() -> argparse.Namespace:
         "--learning-rate",
         type=float,
         default=0.001,
-        help="Learning rate for SGD optimization.",
+        help="Learning rate for the Adam optimizer.",
     )
 
     nn_options.add_argument(

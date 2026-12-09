@@ -112,7 +112,7 @@ def parse_arguments():
         "--learning-rate",
         type=float,
         default=0.00001,
-        help="Learning rate for SGD optimization.",
+        help="Learning rate for the Adam optimizer.",
     )
 
     nn_options.add_argument(
