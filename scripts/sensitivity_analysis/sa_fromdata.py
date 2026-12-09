@@ -21,7 +21,6 @@ Usage examples:
 import argparse
 from pathlib import Path
 
-import matplotlib.pyplot as plt
 import numpy as np
 from SALib.analyze import sobol
 from SALib.sample import saltelli
@@ -249,7 +248,6 @@ def main():
     Y = np.asarray(Y_mean).reshape(-1)
 
     Si = sobol.analyze(problem, Y, calc_second_order=False)
-    print(Si["ST"] - Si["S1"])
 
     # Log message
     log_message = (
@@ -279,7 +277,6 @@ def main():
 
     gp_model.plot_test_predictions(dataset=dataset, plots_dir=plots_dir)
 
-    plt.figure()
     sa.sobol_plot(
         Si["S1"],
         Si["ST"],
