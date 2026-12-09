@@ -10,6 +10,7 @@ from torch import nn
 from surmod.neural_network import (
     NeuralNet,
     TrainingRunHistory,
+    plot_losses,
     plot_losses_multiplot,
     train,
 )
@@ -160,3 +161,39 @@ def test_plot_losses_multiplot_handles_any_grid_shape(
     plot_losses_multiplot(results, learning_rates, hid_dims, fig, axs, "demo", tmp_path)
 
     assert len(list(tmp_path.glob("multi_loss_vs_epoch_demo_*.png"))) == 1
+
+
+@pytest.mark.parametrize("n_epochs", [0, -1])
+def test_train_rejects_fewer_than_one_epoch(n_epochs):
+    x = torch.rand(6, 2)
+    y = torch.rand(6)
+
+    with pytest.raises(ValueError, match="n_epochs must be at least 1"):
+        train(x, y, x, y, [4], n_epochs, 0.01, 3, initialize_weights_normal=False)
+
+
+@pytest.mark.parametrize(
+    "train_losses, test_losses, match",
+    [
+        ([], [], "empty"),
+        ([1.0], [], "empty"),
+        ([1.0, 0.5], [1.0], "same length"),
+    ],
+)
+def test_plot_losses_rejects_unusable_histories(
+    train_losses, test_losses, match, tmp_path
+):
+    with pytest.raises(ValueError, match=match):
+        plot_losses(train_losses, test_losses, "demo", tmp_path)
+
+    assert not list(tmp_path.glob("*.png"))
+
+
+def test_plot_losses_multiplot_rejects_empty_histories(tmp_path):
+    empty = TrainingRunHistory(train_losses=[], test_losses=[])
+    fig, axs = plt.subplots(1, 1, squeeze=False)
+
+    with pytest.raises(ValueError, match="empty"):
+        plot_losses_multiplot(
+            {(8, 1e-3): empty}, [1e-3], [8], fig, axs, "demo", tmp_path
+        )

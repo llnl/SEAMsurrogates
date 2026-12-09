@@ -153,7 +153,14 @@ def train(
     Returns:
         A tuple containing the trained model, training losses per epoch, and
         test losses per epoch.
+
+    Raises:
+        ValueError: If ``n_epochs`` is less than 1, since there would be no
+            training and no losses to report.
     """
+    if n_epochs < 1:
+        raise ValueError(f"n_epochs must be at least 1, got {n_epochs}.")
+
     # Create a seeded random number generator for reproducibility
     generator = torch.Generator().manual_seed(seed)
 
@@ -275,6 +282,26 @@ def rmse(observed: np.ndarray, predicted: np.ndarray) -> float:
     return float(np.sqrt(np.mean(np.square(diff))))
 
 
+def _check_loss_histories(train_losses: list[float], test_losses: list[float]) -> None:
+    """
+    Check that loss histories can be plotted.
+
+    Args:
+        train_losses: Training loss values for each epoch.
+        test_losses: Testing loss values for each epoch.
+
+    Raises:
+        ValueError: If either list is empty or the lists differ in length.
+    """
+    if len(train_losses) == 0 or len(test_losses) == 0:
+        raise ValueError("Loss histories are empty, so there is nothing to plot.")
+    if len(train_losses) != len(test_losses):
+        raise ValueError(
+            "train_losses and test_losses must have the same length, got "
+            f"{len(train_losses)} and {len(test_losses)}."
+        )
+
+
 def plot_losses(
     train_losses: list[float],
     test_losses: list[float],
@@ -293,7 +320,11 @@ def plot_losses(
         final_test_rmse: Final test RMSE in original output units, shown in the
             title. If omitted, the title shows the RMSE of the final test loss,
             which is in the units the network trained in.
+
+    Raises:
+        ValueError: If the loss lists are empty or differ in length.
     """
+    _check_loss_histories(train_losses, test_losses)
     timestamp = datetime.now().strftime("%m%d_%H%M%S")
     filepath = plots_dir / f"loss_vs_epoch_{dataset}_{timestamp}.png"
 
@@ -347,7 +378,13 @@ def plot_losses_multiplot(
             with a single row or column is still a 2D grid.
         dataset: Dataset name used in the saved filename.
         plots_dir: Directory where plots are saved. Defaults to "plots".
+
+    Raises:
+        ValueError: If any run's loss lists are empty or differ in length.
     """
+    for history in results.values():
+        _check_loss_histories(history.train_losses, history.test_losses)
+
     axs = np.asarray(axs, dtype=object).reshape(len(hid_dims), len(learning_rates))
 
     for i, hid_sz in enumerate(hid_dims):
