@@ -71,7 +71,7 @@ def parse_arguments():
         "--n-train",
         type=int,
         default=90,
-        help="Number of training points.",
+        help="Number of training samples.",
     )
 
     experiment.add_argument(
@@ -79,7 +79,7 @@ def parse_arguments():
         "--n-test",
         type=int,
         default=10,
-        help="Number of testing points.",
+        help="Number of test samples.",
     )
 
     nn_options.add_argument(

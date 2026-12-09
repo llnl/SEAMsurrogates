@@ -77,7 +77,7 @@ def parse_arguments():
         "--n-test",
         type=int,
         default=100,
-        help="Number of points to have in testing data set.",
+        help="Number of test samples.",
     )
 
     experiment.add_argument(
