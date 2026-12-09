@@ -129,8 +129,8 @@ def parse_arguments():
         "--normalize-x",
         action="store_true",
         default=False,
-        help="Whether or not to normalize the input values by removing the "
-        "mean and scaling to unit-variance per dimension.",
+        help="Standardize the input values to zero mean and unit variance per "
+        "dimension using training data.",
     )
 
     nn_options.add_argument(
@@ -138,8 +138,7 @@ def parse_arguments():
         "--scale-x",
         action="store_true",
         default=False,
-        help="Whether or not to scale the input values to [0,1] using min-max "
-        "scaling per dimension.",
+        help="Scale the input values to [0,1] per dimension using training data.",
     )
 
     nn_options.add_argument(
@@ -147,8 +146,7 @@ def parse_arguments():
         "--normalize-y",
         action="store_true",
         default=False,
-        help="Whether or not to normalize the output values by removing the "
-        "mean and scaling to unit-variance.",
+        help="Standardize outputs to zero mean and unit variance using training data.",
     )
 
     nn_options.add_argument(
@@ -156,8 +154,7 @@ def parse_arguments():
         "--scale-y",
         action="store_true",
         default=False,
-        help="Whether or not to scale the output values to [0,1] using min-max"
-        " scaling.",
+        help="Scale the output values to [0,1] using training data.",
     )
 
     nn_options.add_argument(
