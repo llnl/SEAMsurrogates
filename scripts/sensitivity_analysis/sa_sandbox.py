@@ -61,7 +61,7 @@ def parse_arguments():
         type=str,
         choices=["parabola", "otlcircuit", "piston", "wingweight", "borehole"],
         default="parabola",
-        help="Choose test function.",
+        help="Test function to use. Supported: parabola, otlcircuit, piston, wingweight, borehole.",
     )
 
     experiment.add_argument(
