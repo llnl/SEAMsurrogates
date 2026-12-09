@@ -220,8 +220,10 @@ def normalize_data(
     """
     Normalize features and targets using StandardScaler (zero mean, unit variance).
 
-    Uses one scaler for all X features and one scaler for y targets.
-    Fits scalers on training data and applies to both train and test sets.
+    Each X feature (column) is standardized separately, using its own mean and
+    standard deviation, and the y targets are standardized the same way. The
+    scalers are fit on the training data only and applied to both the train and
+    test sets, so no test statistics leak into the scaling.
 
     Args:
         x_train: Training features array of shape (n_train, n_features).
