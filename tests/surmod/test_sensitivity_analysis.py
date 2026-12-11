@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from surmod.sensitivity_analysis import simulate_sa_data
+from surmod.sensitivity_analysis import _index_ylim, simulate_sa_data
 
 
 @pytest.mark.parametrize("name", ["otlcircuit", "piston", "wingweight", "borehole"])
@@ -44,3 +44,19 @@ def test_simulate_sa_data_seed_is_keyword_only():
 def test_simulate_sa_data_rejects_empty_train_or_test_sets(n_train, n_test):
     with pytest.raises(ValueError, match="must each be at least 1"):
         simulate_sa_data("piston", n_train, n_test)
+
+
+def test_index_ylim_in_range_starts_at_zero():
+    low, high = _index_ylim([0.2, 0.6], [0.05, 0.1])
+    assert low == 0.0
+    assert 1.0 <= high < 1.1
+
+
+def test_index_ylim_shows_negative_indices():
+    low, _ = _index_ylim([-0.05, 0.5], [0.1, 0.1])
+    assert low < -0.15
+
+
+def test_index_ylim_shows_error_bars_above_one():
+    _, high = _index_ylim([0.9], [0.3])
+    assert high > 1.2

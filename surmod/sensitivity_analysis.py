@@ -52,6 +52,25 @@ def simulate_sa_data(
     return sample_and_split(evaluate, bounds[:, 0], bounds[:, 1], n_train, n_test, seed)
 
 
+def _index_ylim(values: Sequence[float], conf: Sequence[float]) -> tuple[float, float]:
+    """
+    Choose y-limits that show every index and its error bar.
+
+    Args:
+        values: Sensitivity indices.
+        conf: Confidence intervals, drawn as symmetric error bars.
+
+    Returns:
+        (low, high) limits. The range always covers [0, 1]; a small pad is added
+        at the top, and at the bottom only when something falls below 0.
+    """
+    values, conf = np.asarray(values), np.asarray(conf)
+    low = min(0.0, float(np.min(values - conf)))
+    high = max(1.0, float(np.max(values + conf)))
+    pad = 0.05 * (high - low)
+    return (low - pad if low < 0 else 0.0), high + pad
+
+
 def sobol_plot(
     S1: Sequence[float],
     ST: Sequence[float],
@@ -87,14 +106,16 @@ def sobol_plot(
     axes[0].bar(variables, S1, yerr=S1_conf, color=colors, alpha=0.7)
     axes[0].set_title("First Order Sensitivity Indices")
     axes[0].set_ylabel("Sensitivity Index")
-    axes[0].set_ylim(0, 1)
+    axes[0].set_ylim(*_index_ylim(S1, S1_conf))
+    axes[0].axhline(0, color="k", linewidth=0.8)
     axes[0].grid(axis="y", linestyle="--", alpha=0.7)
 
     # Total Order Sensitivity Plot
     axes[1].bar(variables, ST, yerr=ST_conf, color=colors, alpha=0.7)
     axes[1].set_title("Total Order Sensitivity Indices")
     axes[1].set_ylabel("Sensitivity Index")
-    axes[1].set_ylim(0, 1)
+    axes[1].set_ylim(*_index_ylim(ST, ST_conf))
+    axes[1].axhline(0, color="k", linewidth=0.8)
     axes[1].grid(axis="y", linestyle="--", alpha=0.7)
 
     # Adjust layout
