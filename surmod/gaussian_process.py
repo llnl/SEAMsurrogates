@@ -220,8 +220,8 @@ def _multistart_fit(
 
         if loss < best_loss:
             best_loss = loss
-            best_model = copy.deepcopy(model)
-            best_mll = copy.deepcopy(mll)
+            # Copy together so the MLL keeps pointing at the copied model.
+            best_model, best_mll = copy.deepcopy((model, mll))
 
     if best_model is None or best_mll is None:
         raise RuntimeError("All multistart GP fits failed or produced invalid losses.")

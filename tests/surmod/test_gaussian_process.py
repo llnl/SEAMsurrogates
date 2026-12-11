@@ -600,3 +600,8 @@ def test_using_a_fitted_gp_does_not_warn(surrogate, method, recwarn):
     getattr(surrogate, method)(np.array([[0.25], [0.75]]))
 
     assert not [w for w in recwarn if "has not been fit" in str(w.message)]
+
+
+def test_fitted_mll_is_attached_to_fitted_model(surrogate):
+    assert surrogate.mll.model is surrogate.model
+    assert surrogate.mll.likelihood is surrogate.model.likelihood
