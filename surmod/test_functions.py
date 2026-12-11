@@ -406,7 +406,7 @@ def load_test_function(
         "griewank": {
             "class": Griewank,
             "dim": 2,
-            "bounds": [(-100, 45), (-100, 45)],
+            "bounds": [(-10, 10), (-10, 10)],
         },
         "branin": {
             "class": Branin,
