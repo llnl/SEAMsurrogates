@@ -29,7 +29,7 @@ import torch
 
 from surmod import bayesian_optimization as bo
 from surmod import data_processing
-from surmod.utils import log_results
+from surmod.utils import log_results, setup_script_logging
 
 
 def parse_arguments() -> argparse.Namespace:
@@ -106,6 +106,7 @@ def parse_arguments() -> argparse.Namespace:
     )
 
     bo_options.add_argument(
+        "-sx",
         "--scale-x",
         action=argparse.BooleanOptionalAction,
         default=True,
@@ -117,7 +118,7 @@ def parse_arguments() -> argparse.Namespace:
         "--normalize-y",
         action="store_true",
         default=False,
-        help="Standardize outputs (maps to GPSurrogate.scale_outputs).",
+        help="Standardize outputs to zero mean and unit variance using training data.",
     )
 
     bo_options.add_argument(
@@ -152,6 +153,7 @@ def parse_arguments() -> argparse.Namespace:
 def main() -> None:
     """Run Bayesian optimization on a dataset and compare acquisition methods."""
     args = parse_arguments()
+    setup_script_logging()
     dataset = args.dataset
     kernel = args.kernel
     n_init = args.n_init
@@ -182,10 +184,6 @@ def main() -> None:
         raise ValueError(
             f"n_init + n_iter ({n_init + n_iter}) exceeds dataset size ({len(df)})."
         )
-
-    data = df.to_numpy()
-    x = data[:, :-1]
-    y = data[:, -1]
 
     # Keep maximin-LHD settings internal, not exposed on CLI
     if args.init_design == "maximin_lhd":
@@ -230,12 +228,12 @@ def main() -> None:
             kwargs["beta"] = args.beta
 
         optimizer = bo.DatasetBayesianOptimizer(
-            x_init=x,
-            y_init=y,
+            df=df,
+            n_init=n_init,
             kernel=kernel,
             **kwargs,
         )
-        max_y_history = optimizer.bayes_opt(df, n_init)[2]
+        max_y_history = optimizer.bayes_opt()[2]
 
         optimizers[acq_func] = optimizer
         max_y_histories[acq_func] = max_y_history

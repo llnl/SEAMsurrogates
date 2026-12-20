@@ -22,12 +22,11 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-import numpy as np
 from sklearn.metrics import mean_absolute_error, root_mean_squared_error
 
 from surmod.gaussian_process import GPSurrogate
 from surmod.test_functions import simulate_data
-from surmod.utils import log_results
+from surmod.utils import log_results, setup_script_logging
 
 
 def parse_arguments():
@@ -89,6 +88,7 @@ def parse_arguments():
     )
 
     gp_options.add_argument(
+        "-sx",
         "--scale-x",
         action=argparse.BooleanOptionalAction,
         default=True,
@@ -100,7 +100,7 @@ def parse_arguments():
         "--normalize-y",
         action="store_true",
         default=False,
-        help="Standardize outputs (maps to GPSurrogate.scale_outputs).",
+        help="Standardize outputs to zero mean and unit variance using training data.",
     )
 
     gp_options.add_argument(
@@ -135,6 +135,7 @@ def parse_arguments():
 def main():
     """Train and evaluate a GP surrogate on a synthetic test function."""
     args = parse_arguments()
+    setup_script_logging()
     test_function = args.test_function
     kernel = args.kernel
     n_train = args.n_train
@@ -180,7 +181,7 @@ def main():
     elapsed_time = time.perf_counter() - start_time
 
     pred_train_mean, _pred_train_std = gp.predict(x_train)
-    pred_test_mean, pred_test_std = gp.predict(x_test)
+    pred_test_mean, _pred_test_std = gp.predict(x_test)
 
     train_mae = mean_absolute_error(y_train, pred_train_mean)
     test_mae = mean_absolute_error(y_test, pred_test_mean)
@@ -195,9 +196,7 @@ def main():
         pred_test_mean, y_test, x_test
     )
     fitted_params = gp.get_fitted_parameters()
-    lower = pred_test_mean - 1.96 * pred_test_std
-    upper = pred_test_mean + 1.96 * pred_test_std
-    coverage = np.mean((y_test >= lower) & (y_test <= upper))
+    coverage = gp.evaluate()["coverage"]
 
     timestamp = datetime.now().strftime("%m%d_%H%M%S")
     log_lines = [
@@ -239,16 +238,12 @@ def main():
     gp.plot_predictive_mean(
         test_rmse=test_rmse,
         test_function=test_function,
-        scale_x=scale_x,
-        normalize_y=normalize_y,
         plots_dir=plots_dir,
     )
 
     gp.plot_predictive_std_dev(
         test_rmse=test_rmse,
         test_function=test_function,
-        scale_x=scale_x,
-        normalize_y=normalize_y,
         plots_dir=plots_dir,
     )
 

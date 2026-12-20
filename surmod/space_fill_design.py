@@ -1,5 +1,4 @@
 import numpy as np
-from scipy.stats import qmc
 
 
 def _scale_to_bounds(x_unit: np.ndarray, bounds_low, bounds_high) -> np.ndarray:
@@ -166,7 +165,7 @@ def maximin_sa_lhd(
     bounds_low,
     bounds_high,
     n_samples: int,
-    seed: int,
+    seed: int = 42,
     T0: float = 10.0,
     c: float = 0.95,
     it: int = 2000,
@@ -199,10 +198,12 @@ def maximin_sa_lhd(
             optimization diagnostics. Otherwise, return only the design.
 
     Returns:
-        Either the optimized design scaled to the specified bounds, or a
-        dictionary containing the design, initial design, annealing
-        parameters, criterion history, temperature history, acceptance
-        probabilities, and final quality metrics.
+        Either the optimized design scaled to the specified bounds, or, with
+        ``return_history=True``, a dictionary with the keys ``design``,
+        ``initial_design``, the annealing parameters (``T0``, ``c``, ``it``, ``p``,
+        ``profile``), the per-iteration histories ``crit_values``,
+        ``temp_values`` and ``proba_values``, and the final quality metrics
+        ``phi_p_best`` and ``mindist_best``.
     """
     rng = np.random.default_rng(seed)
     bounds_low = np.asarray(bounds_low, dtype=float)
@@ -275,16 +276,16 @@ def maximin_sa_lhd(
 
     result = {
         "design": best_design,
-        "InitialDesign": _scale_to_bounds(initial_unit, bounds_low, bounds_high),
+        "initial_design": _scale_to_bounds(initial_unit, bounds_low, bounds_high),
         "T0": T0,
         "c": c,
         "it": it,
         "p": p,
         "profile": profile,
-        "critValues": np.asarray(crit_values, dtype=float),
-        "tempValues": np.asarray(temp_values, dtype=float),
-        "probaValues": np.asarray(proba_values, dtype=float),
-        "phiP_best": float(best_phi),
+        "crit_values": np.asarray(crit_values, dtype=float),
+        "temp_values": np.asarray(temp_values, dtype=float),
+        "proba_values": np.asarray(proba_values, dtype=float),
+        "phi_p_best": float(best_phi),
         "mindist_best": mindist_criterion(best_unit),
     }
 
@@ -293,55 +294,11 @@ def maximin_sa_lhd(
     return best_design
 
 
-def random_design(bounds_low, bounds_high, n_samples: int, seed: int):
-    """
-    Generate uniformly distributed random design points within bounds.
-
-    Args:
-        bounds_low: Lower bound for each dimension.
-        bounds_high: Upper bound for each dimension.
-        n_samples: Number of design points to generate.
-        seed: Random seed for reproducibility.
-
-    Returns:
-        Array of shape ``(n_samples, n_dimensions)`` containing the sampled
-        design points.
-    """
-    rng = np.random.default_rng(seed)
-    bounds_low = np.asarray(bounds_low, dtype=float)
-    bounds_high = np.asarray(bounds_high, dtype=float)
-    return rng.uniform(bounds_low, bounds_high, size=(n_samples, len(bounds_low)))
-
-
-def latin_hypercube_design(bounds_low, bounds_high, n_samples: int, seed: int):
-    """
-    Generate a Latin hypercube design scaled to specified bounds.
-
-    Args:
-        bounds_low: Lower bound for each dimension.
-        bounds_high: Upper bound for each dimension.
-        n_samples: Number of design points to generate.
-        seed: Random seed for reproducibility.
-
-    Returns:
-        Array of shape ``(n_samples, n_dimensions)`` containing the scaled
-        Latin hypercube design.
-    """
-    bounds_low = np.asarray(bounds_low, dtype=float)
-    bounds_high = np.asarray(bounds_high, dtype=float)
-    dim = len(bounds_low)
-
-    # SciPy's stubs only list ``rng``, but ``seed`` is still accepted.
-    sampler = qmc.LatinHypercube(d=dim, seed=seed)  # type: ignore
-    x_unit = sampler.random(n=n_samples)
-    return qmc.scale(x_unit, bounds_low, bounds_high)
-
-
 def generate_initial_design(
     bounds_low,
     bounds_high,
     n_samples: int,
-    seed: int,
+    seed: int = 42,
     method: str = "random",
     **kwargs,
 ):
@@ -361,28 +318,42 @@ def generate_initial_design(
             ``"latin_hypercube"``, or ``"maximin_lhd"``.
         **kwargs: Additional options passed to the selected method, such as
             ``jitter`` for Latin hypercube designs or simulated annealing
-            parameters for ``"maximin_lhd"``.
+            parameters for ``"maximin_lhd"``. ``return_history`` is not
+            supported here; call ``maximin_sa_lhd`` directly to get the
+            annealing diagnostics.
 
     Returns:
-        The generated design array. For ``"maximin_lhd"``, the return value
-        may be either the optimized design or a diagnostics dictionary,
-        depending on the supplied keyword arguments.
+        The generated design array of shape ``(n_samples, n_dimensions)``.
 
     Raises:
-        ValueError: If ``method`` is not supported.
+        ValueError: If ``method`` is not supported, if the bounds are not
+            one-dimensional sequences of equal length, or if
+            ``return_history`` is requested.
     """
     method = method.lower()
 
+    bounds_low = np.asarray(bounds_low, dtype=float)
+    bounds_high = np.asarray(bounds_high, dtype=float)
+    if bounds_low.ndim != 1 or bounds_low.shape != bounds_high.shape:
+        raise ValueError(
+            "bounds_low and bounds_high must be one-dimensional sequences of the "
+            f"same length, got shapes {bounds_low.shape} and {bounds_high.shape}."
+        )
+
+    if kwargs.get("return_history"):
+        raise ValueError(
+            "generate_initial_design always returns an array; call maximin_sa_lhd "
+            "directly with return_history=True to get the annealing diagnostics."
+        )
+    kwargs.pop("return_history", None)
+
     if method == "random":
         rng = np.random.default_rng(seed)
-        bounds_low = np.asarray(bounds_low, dtype=float)
-        bounds_high = np.asarray(bounds_high, dtype=float)
         return rng.uniform(bounds_low, bounds_high, size=(n_samples, len(bounds_low)))
 
     if method in {"lhd", "latin_hypercube"}:
         rng = np.random.default_rng(seed)
-        dim = len(bounds_low)
-        perm = np.column_stack([rng.permutation(n_samples) for _ in range(dim)])
+        perm = _lhd_permutation_matrix(n_samples, len(bounds_low), rng)
         x_unit = _perm_to_unit_lhd(perm, jitter=kwargs.get("jitter", False), rng=rng)
         return _scale_to_bounds(x_unit, bounds_low, bounds_high)
 

@@ -29,7 +29,7 @@ dependencies = [
   "salib==1.5.1",
   "pandas==2.3.0",
   "scipy==1.15.3",
-  "imageio"
+  "imageio==2.37.3"
 ]
 
 [project.optional-dependencies]
@@ -49,6 +49,9 @@ packages = ["surmod"]
 
 [tool.setuptools.package-data]
 surmod = ["data/*.csv"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
 
 [tool.ruff]
 line-length = 88

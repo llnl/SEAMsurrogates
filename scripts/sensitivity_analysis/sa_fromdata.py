@@ -21,7 +21,6 @@ Usage examples:
 import argparse
 from pathlib import Path
 
-import matplotlib.pyplot as plt
 import numpy as np
 from SALib.analyze import sobol
 from SALib.sample import saltelli
@@ -30,7 +29,7 @@ from sklearn.metrics import mean_absolute_error, root_mean_squared_error
 from surmod import data_processing
 from surmod import sensitivity_analysis as sa
 from surmod.gaussian_process import GPSurrogate
-from surmod.utils import log_results
+from surmod.utils import log_results, setup_script_logging
 
 
 def parse_arguments():
@@ -105,6 +104,7 @@ def parse_arguments():
     )
 
     gp_options.add_argument(
+        "-sx",
         "--scale-x",
         action=argparse.BooleanOptionalAction,
         default=True,
@@ -116,7 +116,7 @@ def parse_arguments():
         "--normalize-y",
         action="store_true",
         default=False,
-        help="Standardize outputs (maps to GPSurrogate.scale_outputs).",
+        help="Standardize outputs to zero mean and unit variance using training data.",
     )
 
     gp_options.add_argument(
@@ -151,6 +151,7 @@ def parse_arguments():
 def main():
     """Run surrogate-based sensitivity analysis on a dataset."""
     args = parse_arguments()
+    setup_script_logging()
     dataset = args.dataset
     scale_x = args.scale_x
     normalize_y = args.normalize_y
@@ -248,7 +249,6 @@ def main():
     Y = np.asarray(Y_mean).reshape(-1)
 
     Si = sobol.analyze(problem, Y, calc_second_order=False)
-    print(Si["ST"] - Si["S1"])
 
     # Log message
     log_message = (
@@ -278,7 +278,6 @@ def main():
 
     gp_model.plot_test_predictions(dataset=dataset, plots_dir=plots_dir)
 
-    plt.figure()
     sa.sobol_plot(
         Si["S1"],
         Si["ST"],

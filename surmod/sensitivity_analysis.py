@@ -2,50 +2,25 @@
 Sensitivity analysis for surrogate models.
 """
 
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
 import seaborn as sns
-from sklearn.model_selection import train_test_split
 
-from surmod.test_functions import (
-    get_input_spec,
-)
+from surmod.test_functions import get_input_spec, sample_and_split
 from surmod.utils import save_figure
-
-
-def load_test_settings(
-    test_function: str,
-) -> tuple[int, Callable[[np.ndarray, float, float, float], np.ndarray]]:
-    """
-    Load the test function and its input dimension for simulating data.
-
-    Args:
-        test_function: Name of the test function to load.
-            Must be one of 'parabola', 'otlcircuit', 'wingweight', or 'piston'.
-
-    Returns:
-        A tuple containing the input dimension and the function used to
-        simulate data.
-
-    Raises:
-        ValueError: If the provided test_function is not recognized.
-    """
-    out_dim, function, _ = get_input_spec(test_function)
-    return out_dim, function
 
 
 def simulate_sa_data(
     test_function: str,
     n_train: int,
     n_test: int,
-    b1: float,
-    b2: float,
-    b12: float,
-    seed: int = 1,
+    *,
+    seed: int = 42,
+    **function_kwargs: float,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """
     Simulate training and testing data for sensitivity analysis.
@@ -55,40 +30,45 @@ def simulate_sa_data(
             Must be one of 'parabola', 'otlcircuit', 'wingweight', or 'piston'.
         n_train: Number of training samples to generate.
         n_test: Number of testing samples to generate.
-        b1: First coefficient parameter for the test function.
-        b2: Second coefficient parameter for the test function.
-        b12: Interaction coefficient parameter for the test function.
         seed: Random seed for reproducibility.
+        **function_kwargs: Extra arguments for the test function. Only
+            ``parabola`` takes any: ``beta1``, ``beta2`` and ``beta12``.
 
     Returns:
         A tuple ``(x_train, x_test, y_train, y_test)`` containing the training
         and testing inputs and outputs.
+
+    Raises:
+        ValueError: If n_train or n_test is less than 1.
+        TypeError: If ``function_kwargs`` does not match the test function's
+            parameters, for example when ``parabola`` is missing ``beta1``.
     """
-    # Set-up simulation
-    n_total = n_train + n_test
-    out_dim, test_function_callable, bounds_list = get_input_spec(test_function)
+    _, test_function_callable, bounds_list = get_input_spec(test_function)
     bounds = np.array(bounds_list, dtype=float)
-    bounds_low = bounds[:, 0]
-    bounds_high = bounds[:, 1]
 
-    # Sample random data from test function
-    rng = np.random.default_rng(seed)
-    x_data = rng.uniform(bounds_low, bounds_high, size=(n_total, out_dim))
-    if test_function == "parabola":
-        y_data = test_function_callable(x_data, b1, b2, b12)
-    else:
-        y_data = test_function_callable(x_data)
+    def evaluate(x: np.ndarray) -> np.ndarray:
+        return test_function_callable(x, **function_kwargs)
 
-    # Split data into training and testing sets
-    y_data = np.asarray(y_data).reshape(-1)
-    x_train, x_test, y_train, y_test = train_test_split(
-        x_data,
-        y_data,
-        train_size=n_train,
-        random_state=seed,
-    )
+    return sample_and_split(evaluate, bounds[:, 0], bounds[:, 1], n_train, n_test, seed)
 
-    return x_train, x_test, y_train, y_test
+
+def _index_ylim(values: Sequence[float], conf: Sequence[float]) -> tuple[float, float]:
+    """
+    Choose y-limits that show every index and its error bar.
+
+    Args:
+        values: Sensitivity indices.
+        conf: Confidence intervals, drawn as symmetric error bars.
+
+    Returns:
+        (low, high) limits. The range always covers [0, 1]; a small pad is added
+        at the top, and at the bottom only when something falls below 0.
+    """
+    values, conf = np.asarray(values), np.asarray(conf)
+    low = min(0.0, float(np.min(values - conf)))
+    high = max(1.0, float(np.max(values + conf)))
+    pad = 0.05 * (high - low)
+    return (low - pad if low < 0 else 0.0), high + pad
 
 
 def sobol_plot(
@@ -126,14 +106,16 @@ def sobol_plot(
     axes[0].bar(variables, S1, yerr=S1_conf, color=colors, alpha=0.7)
     axes[0].set_title("First Order Sensitivity Indices")
     axes[0].set_ylabel("Sensitivity Index")
-    axes[0].set_ylim(0, 1)
+    axes[0].set_ylim(*_index_ylim(S1, S1_conf))
+    axes[0].axhline(0, color="k", linewidth=0.8)
     axes[0].grid(axis="y", linestyle="--", alpha=0.7)
 
     # Total Order Sensitivity Plot
     axes[1].bar(variables, ST, yerr=ST_conf, color=colors, alpha=0.7)
     axes[1].set_title("Total Order Sensitivity Indices")
     axes[1].set_ylabel("Sensitivity Index")
-    axes[1].set_ylim(0, 1)
+    axes[1].set_ylim(*_index_ylim(ST, ST_conf))
+    axes[1].axhline(0, color="k", linewidth=0.8)
     axes[1].grid(axis="y", linestyle="--", alpha=0.7)
 
     # Adjust layout

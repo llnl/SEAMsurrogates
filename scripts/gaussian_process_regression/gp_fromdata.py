@@ -29,7 +29,7 @@ from sklearn.metrics import mean_absolute_error, root_mean_squared_error
 
 from surmod import data_processing
 from surmod.gaussian_process import GPSurrogate
-from surmod.utils import log_results
+from surmod.utils import log_results, setup_script_logging
 
 
 def parse_arguments():
@@ -102,6 +102,7 @@ def parse_arguments():
     )
 
     gp_options.add_argument(
+        "-sx",
         "--scale-x",
         action=argparse.BooleanOptionalAction,
         default=True,
@@ -112,7 +113,7 @@ def parse_arguments():
         "-ny",
         "--normalize-y",
         action="store_true",
-        help="Standardize outputs (maps to GPSurrogate.scale_outputs).",
+        help="Standardize outputs to zero mean and unit variance using training data.",
     )
 
     gp_options.add_argument(
@@ -147,6 +148,7 @@ def parse_arguments():
 def main():
     """Train and evaluate a GP surrogate on a dataset."""
     args = parse_arguments()
+    setup_script_logging()
     dataset = args.dataset
     n_train = args.n_train
     n_test = args.n_test
@@ -178,7 +180,7 @@ def main():
     # Load and split data
     df = data_processing.load_data(dataset=dataset, n_samples=n_samples, random=False)
     x_train, x_test, y_train, y_test = data_processing.split_data(
-        df=df, LHD=use_lhd, n_train=n_train, seed=seed
+        df=df, method="lhd" if use_lhd else "random", n_train=n_train, seed=seed
     )
 
     # Apply log transform to outputs if requested
@@ -213,12 +215,11 @@ def main():
 
     # Predict on train/test
     pred_train_mean, _pred_train_std = gp.predict(x_train)
-    pred_test_mean, pred_test_std = gp.predict(x_test)
+    pred_test_mean, _pred_test_std = gp.predict(x_test)
 
-    # Save log-space predictions for CI calculation if needed
-    if log_y:
-        pred_test_mean_log = pred_test_mean.copy()
-        pred_test_std_log = pred_test_std.copy()
+    # The intervals are computed in the units the GP was trained in. exp is
+    # increasing, so coverage is the same after back-transforming the log outputs.
+    coverage = gp.evaluate()["coverage"]
 
     # Back-transform predictions and actuals if log transform was applied
     if log_y:
@@ -241,19 +242,6 @@ def main():
     test_max_abserr, test_max_input = gp.compute_max_error(
         pred_test_mean, y_test, x_test
     )
-
-    # 95% confidence interval coverage on test data
-    if log_y:
-        # Compute CI in log space, then transform bounds
-        lower_log = pred_test_mean_log - 1.96 * pred_test_std_log
-        upper_log = pred_test_mean_log + 1.96 * pred_test_std_log
-        lower = np.exp(lower_log)
-        upper = np.exp(upper_log)
-        coverage = np.mean((y_test >= lower) & (y_test <= upper))
-    else:
-        lower = pred_test_mean - 1.96 * pred_test_std
-        upper = pred_test_mean + 1.96 * pred_test_std
-        coverage = np.mean((y_test >= lower) & (y_test <= upper))
 
     timestamp = datetime.now().strftime("%m%d_%H%M%S")
     log_lines = [
@@ -288,7 +276,11 @@ def main():
         path_to_log=results_dir / f"{dataset}.txt",
     )
 
-    gp.plot_test_predictions(dataset=dataset, plots_dir=plots_dir)
+    gp.plot_test_predictions(
+        dataset=dataset,
+        plots_dir=plots_dir,
+        inverse_transform=np.exp if log_y else None,
+    )
 
 
 if __name__ == "__main__":

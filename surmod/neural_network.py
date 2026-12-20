@@ -2,10 +2,12 @@
 Functions for neural network surrogates.
 """
 
+import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import matplotlib.axes
 import matplotlib.pyplot as plt
@@ -16,6 +18,8 @@ from torch import nn, optim
 from torch.utils.data import DataLoader, TensorDataset
 
 from surmod.utils import save_figure, save_parity_plot
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -121,8 +125,9 @@ def train(
     n_epochs: int,
     learning_rate: float,
     batch_size: int,
-    seed: int,
+    *,
     initialize_weights_normal: bool,
+    seed: int = 42,
     activation: str = "relu",
 ) -> tuple[nn.Module, list[float], list[float]]:
     """
@@ -139,20 +144,25 @@ def train(
         n_epochs: Number of epochs to train the network.
         learning_rate: Learning rate for the optimizer.
         batch_size: Number of samples per training batch.
-        seed: Random seed for reproducibility.
         initialize_weights_normal: If ``True``, initialize weights with a
-            normal distribution.
-        activation: Activation function to use. Supported: 'relu', 'sigmoid', 'tanh'.
+            normal distribution. Keyword-only.
+        seed: Random seed for reproducibility. Keyword-only.
+        activation: Activation function to use. Supported: 'relu', 'sigmoid',
+            'tanh'. Keyword-only.
 
     Returns:
         A tuple containing the trained model, training losses per epoch, and
         test losses per epoch.
+
+    Raises:
+        ValueError: If ``n_epochs`` is less than 1, since there would be no
+            training and no losses to report.
     """
+    if n_epochs < 1:
+        raise ValueError(f"n_epochs must be at least 1, got {n_epochs}.")
+
     # Create a seeded random number generator for reproducibility
     generator = torch.Generator().manual_seed(seed)
-
-    # Also seed global RNG for weight initialization
-    torch.manual_seed(seed)
 
     # Specify fixed output and input sizes
     input_size = x_train.shape[1]
@@ -164,10 +174,17 @@ def train(
         dataset, batch_size=batch_size, shuffle=True, generator=generator
     )
 
-    # Initialize the neural network
-    model = NeuralNet(
-        input_size, hidden_sizes, output_size, initialize_weights_normal, activation
-    )
+    # Initialize the neural network. Weights are drawn from the global generator, so
+    # seed it only for this block and leave the caller's random state untouched.
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(seed)
+        model = NeuralNet(
+            input_size,
+            hidden_sizes,
+            output_size,
+            initialize_weights_normal,
+            activation,
+        )
 
     # Define the loss function and optimizer
     criterion = nn.MSELoss()
@@ -209,15 +226,80 @@ def train(
 
         # Print the loss every 10 epochs
         if (epoch + 1) % 10 == 0:
-            print(
-                f"Epoch [{epoch + 1}/{n_epochs}], "
-                f"Training Loss (MSE): {avg_train_loss:.5f}, "
-                f"Testing Loss (MSE): {test_loss.item():.5f}"
+            logger.info(
+                "Epoch [%d/%d], Training Loss (MSE): %.5f, Testing Loss (MSE): %.5f",
+                epoch + 1,
+                n_epochs,
+                avg_train_loss,
+                test_loss.item(),
             )
 
-    print("Training finished!\n")
+    logger.info("Training finished!\n")
 
     return model, train_losses, test_losses
+
+
+def to_original_units(
+    values: torch.Tensor | np.ndarray,
+    y_scaler: Any = None,
+    exp: bool = False,
+) -> np.ndarray:
+    """
+    Convert outputs from the units the network trained in back to original units.
+
+    The inverse scaling is applied first, then the exponential, which undoes a
+    scaling applied after a log transform.
+
+    Args:
+        values: Targets or predictions in training units.
+        y_scaler: Optional fitted scaler with an ``inverse_transform`` method.
+        exp: Whether to exponentiate, to undo a log transform of the outputs.
+
+    Returns:
+        A flat array of values in original units.
+    """
+    if isinstance(values, torch.Tensor):
+        values = values.detach().cpu().numpy()
+    original = np.asarray(values, dtype=float).reshape(-1, 1)
+    if y_scaler is not None:
+        original = y_scaler.inverse_transform(original)
+    original = original.reshape(-1)
+    return np.exp(original) if exp else original
+
+
+def rmse(observed: np.ndarray, predicted: np.ndarray) -> float:
+    """
+    Compute the root mean squared error between two arrays of equal size.
+
+    Args:
+        observed: Observed values.
+        predicted: Predicted values.
+
+    Returns:
+        The RMSE, in the units of the inputs.
+    """
+    diff = np.asarray(observed, dtype=float) - np.asarray(predicted, dtype=float)
+    return float(np.sqrt(np.mean(np.square(diff))))
+
+
+def _check_loss_histories(train_losses: list[float], test_losses: list[float]) -> None:
+    """
+    Check that loss histories can be plotted.
+
+    Args:
+        train_losses: Training loss values for each epoch.
+        test_losses: Testing loss values for each epoch.
+
+    Raises:
+        ValueError: If either list is empty or the lists differ in length.
+    """
+    if len(train_losses) == 0 or len(test_losses) == 0:
+        raise ValueError("Loss histories are empty, so there is nothing to plot.")
+    if len(train_losses) != len(test_losses):
+        raise ValueError(
+            "train_losses and test_losses must have the same length, got "
+            f"{len(train_losses)} and {len(test_losses)}."
+        )
 
 
 def plot_losses(
@@ -225,6 +307,7 @@ def plot_losses(
     test_losses: list[float],
     dataset: str,
     plots_dir: Path = Path("plots"),
+    final_test_rmse: float | None = None,
 ) -> None:
     """
     Plot and save the training and testing loss curves across epochs.
@@ -234,11 +317,22 @@ def plot_losses(
         test_losses: Testing loss values for each epoch.
         dataset: Dataset name used in the plot title and filename.
         plots_dir: Directory where plots are saved. Defaults to "plots".
+        final_test_rmse: Final test RMSE in original output units, shown in the
+            title. If omitted, the title shows the RMSE of the final test loss,
+            which is in the units the network trained in.
+
+    Raises:
+        ValueError: If the loss lists are empty or differ in length.
     """
+    _check_loss_histories(train_losses, test_losses)
     timestamp = datetime.now().strftime("%m%d_%H%M%S")
     filepath = plots_dir / f"loss_vs_epoch_{dataset}_{timestamp}.png"
 
-    final_test_rmse = np.sqrt(test_losses[-1])
+    if final_test_rmse is None:
+        rmse_label = "Final Test Loss (RMSE, training units)"
+        final_test_rmse = float(np.sqrt(test_losses[-1]))
+    else:
+        rmse_label = "Final Test RMSE (original units)"
 
     n_epochs = len(train_losses)
     fig, ax = plt.subplots(figsize=(10, 5))
@@ -246,8 +340,7 @@ def plot_losses(
     ax.plot(range(1, n_epochs + 1), test_losses, label="Testing Loss (MSE)")
     ax.set_yscale("log")
     ax.set_title(
-        f"Training and Testing Losses - {dataset}\n"
-        f"Final Test Loss (RMSE): {final_test_rmse:.5f}"
+        f"Training and Testing Losses - {dataset}\n{rmse_label}: {final_test_rmse:.5f}"
     )
     ax.set_xlabel("Epochs")
     ax.set_ylabel("Loss (log scale)")
@@ -280,13 +373,23 @@ def plot_losses_multiplot(
         learning_rates: Learning rates corresponding to the subplot columns.
         hid_dims: Hidden dimensions corresponding to the subplot rows.
         fig: Figure containing the axes.
-        axs: 2D grid of Matplotlib axes used for plotting.
+        axs: Grid of Matplotlib axes with one row per hidden dimension and one
+            column per learning rate. Create it with ``squeeze=False`` so a sweep
+            with a single row or column is still a 2D grid.
         dataset: Dataset name used in the saved filename.
         plots_dir: Directory where plots are saved. Defaults to "plots".
+
+    Raises:
+        ValueError: If any run's loss lists are empty or differ in length.
     """
+    for history in results.values():
+        _check_loss_histories(history.train_losses, history.test_losses)
+
+    axs = np.asarray(axs, dtype=object).reshape(len(hid_dims), len(learning_rates))
+
     for i, hid_sz in enumerate(hid_dims):
         for j, lr in enumerate(learning_rates):
-            ax = axs[i][j]
+            ax = axs[i, j]
             history = results[(hid_sz, lr)]
             train_losses = history.train_losses
             test_losses = history.test_losses
@@ -299,7 +402,7 @@ def plot_losses_multiplot(
             ax.plot(range(1, n_epochs + 1), test_losses, label="Test Loss")
             ax.set_yscale("log")
             ax.set_title(
-                f"hid_dim={hid_sz}, lr={lr}\nFinal Test Loss (RMSE): "
+                f"hid_dim={hid_sz}, lr={lr}\nFinal Test Loss (RMSE, training units): "
                 f"{final_test_rmse:.5f}"
             )
             ax.set_xlabel("Epochs")
@@ -314,10 +417,9 @@ def plot_losses_multiplot(
     save_figure(fig, filepath)
 
 
-def plot_predictions(
+def plot_test_predictions(
     y_test: torch.Tensor,
     predictions: torch.Tensor,
-    final_test_mse: float,
     dataset: str,
     plots_dir: Path = Path("plots"),
 ) -> None:
@@ -325,27 +427,25 @@ def plot_predictions(
     Plots the actual test values against the predicted values.
 
     This function creates a parity plot comparing the true test values to the
-    model's predictions. A reference line for perfect prediction is included.
-    The final test loss (RMSE) is displayed in the plot title. The plot is saved
-    in the specified plots directory, with a filename that includes the dataset
-    name and a timestamp.
+    model's predictions. A reference line for perfect prediction is included,
+    and the RMSE of the plotted values is shown in the plot. Pass values in the
+    original output units, so the RMSE matches them and not the (possibly
+    scaled) units the network trained in. The plot is saved in the specified
+    plots directory, with a filename that includes the dataset name and a
+    timestamp.
 
     Args:
         y_test: True target values for the test set.
         predictions: Predicted values for the test set.
-        final_test_mse: Final mean squared error on the test set.
         dataset: Dataset name used in the filename.
         plots_dir: Directory where plots are saved. Defaults to "plots".
     """
     timestamp = datetime.now().strftime("%m%d_%H%M%S")
     filepath = plots_dir / f"prediction_vs_test_{dataset}_{timestamp}.png"
 
-    final_test_rmse = np.sqrt(final_test_mse)
-    title = f"Test Output vs Predicted Output | Final Test Loss (RMSE): {final_test_rmse:.5f}"
-
     save_parity_plot(
         observed_values=y_test.cpu().numpy(),
         predicted_values=predictions.cpu().numpy(),
         output_path=filepath,
-        title=title,
+        title="Test Output vs Predicted Output",
     )

@@ -37,7 +37,7 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 from surmod import neural_network as nn
 from surmod.test_functions import load_test_function
-from surmod.utils import log_results, save_figure
+from surmod.utils import log_results, save_figure, setup_script_logging
 
 
 def parse_arguments():
@@ -71,7 +71,7 @@ def parse_arguments():
         "--n-train",
         type=int,
         default=90,
-        help="Number of training points.",
+        help="Number of training samples.",
     )
 
     experiment.add_argument(
@@ -79,7 +79,7 @@ def parse_arguments():
         "--n-test",
         type=int,
         default=10,
-        help="Number of testing points.",
+        help="Number of test samples.",
     )
 
     nn_options.add_argument(
@@ -112,7 +112,7 @@ def parse_arguments():
         "--learning-rate",
         type=float,
         default=0.00001,
-        help="Learning rate for SGD optimization.",
+        help="Learning rate for the Adam optimizer.",
     )
 
     nn_options.add_argument(
@@ -129,8 +129,8 @@ def parse_arguments():
         "--normalize-x",
         action="store_true",
         default=False,
-        help="Whether or not to normalize the input values by removing the "
-        "mean and scaling to unit-variance per dimension.",
+        help="Standardize the input values to zero mean and unit variance per "
+        "dimension using training data.",
     )
 
     nn_options.add_argument(
@@ -138,8 +138,7 @@ def parse_arguments():
         "--scale-x",
         action="store_true",
         default=False,
-        help="Whether or not to scale the input values to [0,1] using min-max "
-        "scaling per dimension.",
+        help="Scale the input values to [0,1] per dimension using training data.",
     )
 
     nn_options.add_argument(
@@ -147,8 +146,7 @@ def parse_arguments():
         "--normalize-y",
         action="store_true",
         default=False,
-        help="Whether or not to normalize the output values by removing the "
-        "mean and scaling to unit-variance.",
+        help="Standardize outputs to zero mean and unit variance using training data.",
     )
 
     nn_options.add_argument(
@@ -156,8 +154,7 @@ def parse_arguments():
         "--scale-y",
         action="store_true",
         default=False,
-        help="Whether or not to scale the output values to [0,1] using min-max"
-        " scaling.",
+        help="Scale the output values to [0,1] using training data.",
     )
 
     nn_options.add_argument(
@@ -324,6 +321,7 @@ def main():
     Train neural-network surrogates on synthetic test functions and save plots.
     """
     args = parse_arguments()
+    setup_script_logging()
     test_function = args.test_function
     normalize_x = args.normalize_x
     scale_x = args.scale_x
@@ -360,6 +358,10 @@ def main():
     bounds_high = torch.tensor([b[1] for b in synthetic_function._bounds])
 
     # Generate data based on command line arguments
+    if n_train < 1 or n_test < 1:
+        raise ValueError(
+            f"n_train and n_test must each be at least 1, got {n_train} and {n_test}."
+        )
     n_total = n_train + n_test
     x_data = torch.rand(n_total, input_size) * (bounds_high - bounds_low) + bounds_low
     y_data = synthetic_function(x_data)
@@ -451,6 +453,7 @@ def main():
             len(multi_hidden_sizes),
             len(multi_learning_rates),
             figsize=(15, 15),
+            squeeze=False,
         )
         fig.suptitle(f"Training and Testing Losses - {test_function}", fontsize=16)
 
@@ -469,9 +472,9 @@ def main():
                     epochs,
                     lr,
                     batch_size,
-                    seed,
-                    initialize_weights_normal,
-                    activation,
+                    initialize_weights_normal=initialize_weights_normal,
+                    seed=seed,
+                    activation=activation,
                 )
 
                 # Store losses by the actual hyperparameter values.
@@ -506,11 +509,25 @@ def main():
             epochs,
             learning_rate,
             batch_size,
-            seed,
-            initialize_weights_normal,
-            activation,
+            initialize_weights_normal=initialize_weights_normal,
+            seed=seed,
+            activation=activation,
         )
         elapsed_time = time.time() - start_time
+
+        # Predict, then report errors in original output units (undoing any
+        # output scaling)
+        model.eval()
+        with torch.no_grad():
+            predictions_train = model(x_train)
+            predictions_test = model(x_test)
+
+        y_train_orig = nn.to_original_units(y_train, scaler_y_train)
+        y_test_orig = nn.to_original_units(y_test, scaler_y_train)
+        pred_train_orig = nn.to_original_units(predictions_train, scaler_y_train)
+        pred_test_orig = nn.to_original_units(predictions_test, scaler_y_train)
+        train_rmse = nn.rmse(y_train_orig, pred_train_orig)
+        test_rmse = nn.rmse(y_test_orig, pred_test_orig)
 
         # Log results
         timestamp = datetime.now().strftime("%m%d_%H%M%S")
@@ -528,8 +545,10 @@ def main():
             f"Scale x: {scale_x}",
             f"Normalize y: {normalize_y}",
             f"Scale y: {scale_y}",
-            f"Final train loss: {train_losses[-1]:.5e}",
-            f"Final test loss: {test_losses[-1]:.5e}",
+            f"Final train loss (MSE, training units): {train_losses[-1]:.5e}",
+            f"Final test loss (MSE, training units): {test_losses[-1]:.5e}",
+            f"Train RMSE (original units): {train_rmse:.5e}",
+            f"Test RMSE (original units): {test_rmse:.5e}",
             f"Elapsed time for training NN: {elapsed_time:.3f} seconds\n",
         ]
         log_message = "\n".join(log_lines)
@@ -542,7 +561,13 @@ def main():
         )
 
         # Plot train and test loss over epochs
-        nn.plot_losses(train_losses, test_losses, test_function, plots_dir)
+        nn.plot_losses(
+            train_losses,
+            test_losses,
+            test_function,
+            plots_dir,
+            final_test_rmse=test_rmse,
+        )
 
         if surface_plot:
             plot_surface_3d(
@@ -556,27 +581,9 @@ def main():
                 output_scaler=scaler_y_train,
             )
 
-        # Get neural network predictions
-        model.eval()
-        with torch.no_grad():
-            predictions = model(x_test)
-
-        # Back-transform predictions and test outputs for plotting (if scaling was applied)
-        y_test_plot = y_test
-        predictions_plot = predictions
-        if scaler_y_train is not None:
-            # Convert to numpy and inverse transform
-            y_test_np = y_test.numpy().reshape(-1, 1)
-            predictions_np = predictions.numpy().reshape(-1, 1)
-            y_test_plot = torch.tensor(scaler_y_train.inverse_transform(y_test_np))
-            predictions_plot = torch.tensor(
-                scaler_y_train.inverse_transform(predictions_np)
-            )
-
-        nn.plot_predictions(
-            y_test_plot,
-            predictions_plot,
-            test_losses[-1],
+        nn.plot_test_predictions(
+            torch.as_tensor(y_test_orig),
+            torch.as_tensor(pred_test_orig),
             test_function,
             plots_dir,
         )

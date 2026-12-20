@@ -114,6 +114,7 @@ class Parabola_synth_test_func(SyntheticTestFunction):
     """
 
     _check_grad_at_opt: bool = False
+    _optimal_value = 0.0
 
     def __init__(
         self,
@@ -133,6 +134,10 @@ class Parabola_synth_test_func(SyntheticTestFunction):
                 pairs.
         """
         self.dim = dim
+        # The sum of squares is minimized at the origin, which lies inside the
+        # default bounds. BoTorch reads these to report the optimum and to check
+        # that custom bounds contain it.
+        self._optimizers = [(0.0,) * dim]
         if bounds is None:
             if self.dim == 2:
                 bounds = list(FUNCTION_SPECS["parabola"]["bounds"])
@@ -153,118 +158,6 @@ class Parabola_synth_test_func(SyntheticTestFunction):
         if X.ndim == 1:
             X = X.unsqueeze(0)
         return torch.sum(X**2, dim=1)
-
-
-class Borehole_synth_test_func(SyntheticTestFunction):
-    """
-    Borehole test function.
-
-    This is the 8 dimensional borehole function used as a test case
-    in computer experiments. Implementation follows the definition from
-    Sonja Surjanovic and Derek Bingham (SFU).
-
-    Inputs (in order):
-        rw  : radius of borehole (m)
-        r   : radius of influence (m)
-        Tu  : transmissivity upper aquifer (m^2/yr)
-        Hu  : potentiometric head upper aquifer (m)
-        Tl  : transmissivity lower aquifer (m^2/yr)
-        Hl  : potentiometric head lower aquifer (m)
-        L   : length of borehole (m)
-        Kw  : hydraulic conductivity of borehole (m/yr)
-
-    Vector form:
-        x = [rw, r, Tu, Hu, Tl, Hl, L, Kw]
-
-    Output:
-        y = water flow rate (m^3/yr)
-
-    Reference:
-        https://www.sfu.ca/~ssurjano/borehole.html
-    """
-
-    _check_grad_at_opt: bool = False
-
-    def __init__(
-        self,
-        noise_std: float | None = None,
-        negate: bool = False,
-        bounds: list[tuple[float, float]] | None = None,
-    ) -> None:
-        """
-        Initialize the Borehole synthetic test function.
-
-        Args:
-            noise_std: Standard deviation of observation noise. If ``None``,
-                the function is noise free.
-            negate: If ``True``, return the negative of the standard borehole
-                output so the function is maximized at the original minimum.
-            bounds: Optional custom bounds as a list of ``(lower, upper)``
-                tuples, one per input dimension in the order documented in the
-                class docstring. If ``None``, the standard SFU borehole bounds
-                are used.
-        """
-        # Borehole has fixed dimension 8
-        self.dim = 8
-
-        # Default bounds from SFU (Surjanovic & Bingham) matching the input order
-        if bounds is None:
-            bounds = list(FUNCTION_SPECS["borehole"]["bounds"])
-        elif len(bounds) != self.dim:
-            raise ValueError(
-                f"Expected {self.dim} bounds for a {self.dim}-D borehole, "
-                f"got {len(bounds)}."
-            )
-
-        self.continuous_inds = list(range(self.dim))
-        self.discrete_inds = []
-        self.categorical_inds = []
-
-        super().__init__(noise_std=noise_std, negate=negate, bounds=bounds)
-
-    def _evaluate_true(self, X: torch.Tensor | np.ndarray) -> torch.Tensor:
-        """
-        Evaluate the Borehole test function at given inputs.
-
-        Args:
-            X: Input locations, either:
-                - 1D tensor/array of shape [8] for a single point, or
-                - 2D tensor/array of shape [n, 8] for a batch of n points.
-
-        Returns:
-            A 1D tensor of shape ``[n]`` with borehole function values, or
-            shape ``[1]`` for a single 1D input. If ``self.negate`` is
-            ``True``, the returned values are negated.
-
-        Raises:
-            TypeError: If ``X`` is not a ``torch.Tensor`` or ``np.ndarray``.
-            ValueError: If the last dimension of ``X`` is not 8.
-        """
-        # Convert numpy to torch if needed
-        if isinstance(X, np.ndarray):
-            X = torch.from_numpy(X.astype(np.float32))
-
-        if not isinstance(X, torch.Tensor):
-            raise TypeError("Input must be a torch.Tensor or numpy.ndarray.")
-
-        # Ensure 2D: [batch, dim]
-        if X.ndim == 1:
-            X = X.unsqueeze(0)
-
-        if X.shape[-1] != 8:
-            raise ValueError(f"Borehole expects input dimension 8, got {X.shape[-1]}")
-
-        rw, r, Tu, Hu, Tl, Hl, L, Kw = X.T
-
-        # SFU implementation
-        log_r_rw = torch.log(r / rw)
-        numerator = 2.0 * np.pi * Tu * (Hu - Hl)
-        denominator = log_r_rw * (
-            1.0 + 2.0 * L * Tu / (log_r_rw * rw.pow(2) * Kw) + Tu / Tl
-        )
-        y = numerator / denominator
-
-        return y
 
 
 def parabola(
@@ -295,55 +188,6 @@ def parabola(
         + beta2 * x[:, 1] ** 2
         + beta12 * np.sin((6 * x[:, 0] * x[:, 1]) - 3)
     )
-
-
-def scale_x(
-    x: npt.NDArray,
-    bounds: dict[str, tuple[float, float]],
-) -> np.ndarray:
-    """
-    Scale normalized input values to physical ranges.
-
-    Args:
-        x: Array of shape ``(n_samples, n_variables)`` with normalized values
-            in ``[0, 1]``.
-        bounds: Dictionary mapping variable names to ``(min, max)`` tuples. The
-            order of variables in ``x`` must match the order of keys in
-            ``bounds``.
-
-    Returns:
-        Array of shape ``(n_samples, n_variables)`` with values scaled to their
-        corresponding bounds.
-
-    Raises:
-        ValueError: If any element in ``x`` is outside the ``[0, 1]`` interval.
-    """
-    if not ((0 <= x).all() and (x <= 1).all()):
-        raise ValueError("All elements in x must be within the [0, 1] interval.")
-
-    min_vals = np.array([bounds[key][0] for key in bounds])
-    max_vals = np.array([bounds[key][1] for key in bounds])
-
-    x_scaled = x * (max_vals - min_vals) + min_vals
-
-    return x_scaled
-
-
-def get_input_bounds(test_function: str) -> list[tuple[float, float]]:
-    """
-    Return the physical input bounds for a test function.
-
-    Args:
-        test_function: One of "parabola", "otlcircuit", "piston",
-            "wingweight", or "borehole".
-
-    Returns:
-        List of ``(lower, upper)`` bounds in input order.
-
-    Raises:
-        ValueError: If the test function is not recognized.
-    """
-    return list(get_input_spec(test_function)[2])
 
 
 def get_variable_names(test_function: str) -> list[str]:
@@ -562,7 +406,7 @@ def load_test_function(
         "griewank": {
             "class": Griewank,
             "dim": 2,
-            "bounds": [(-100, 45), (-100, 45)],
+            "bounds": [(-10, 10), (-10, 10)],
         },
         "branin": {
             "class": Branin,
@@ -623,7 +467,7 @@ def sample_parabola(
     bounds_high: float | Sequence[float] | npt.NDArray,
     input_size: int,
     radius: float = 7,
-    seed: int = 1,
+    seed: int = 42,
 ) -> npt.NDArray:
     """
     Generate samples for parabola test function with norm > radius constraint.
@@ -637,7 +481,7 @@ def sample_parabola(
         bounds_high: Upper bounds for each dimension.
         input_size: Input dimension.
         radius: Minimum L2 norm constraint (default: 7).
-        seed: Random seed (default: 1).
+        seed: Random seed.
 
     Returns:
         Array of shape (n_init, input_size) with all samples having norm > radius.
@@ -667,11 +511,62 @@ def sample_parabola(
     return np.array(samples)
 
 
+def sample_and_split(
+    evaluate: Callable[[npt.NDArray], npt.NDArray],
+    bounds_low: npt.ArrayLike,
+    bounds_high: npt.ArrayLike,
+    n_train: int,
+    n_test: int,
+    seed: int = 42,
+) -> tuple[npt.NDArray, npt.NDArray, npt.NDArray, npt.NDArray]:
+    """
+    Sample uniformly within bounds, evaluate a function, and split the data.
+
+    Args:
+        evaluate: Function that maps inputs of shape ``(n_samples, n_dim)`` to
+            outputs with ``n_samples`` entries.
+        bounds_low: Lower bound for each input dimension.
+        bounds_high: Upper bound for each input dimension.
+        n_train: Number of training samples to generate.
+        n_test: Number of testing samples to generate.
+        seed: Random seed for reproducibility.
+
+    Returns:
+        A tuple ``(x_train, x_test, y_train, y_test)`` of inputs and flat
+        outputs.
+
+    Raises:
+        ValueError: If n_train or n_test is less than 1.
+    """
+    if n_train < 1 or n_test < 1:
+        raise ValueError(
+            f"n_train and n_test must each be at least 1, got {n_train} and {n_test}."
+        )
+
+    bounds_low = np.asarray(bounds_low, dtype=float)
+    bounds_high = np.asarray(bounds_high, dtype=float)
+
+    # Sample random data from the function
+    rng = np.random.default_rng(seed)
+    x_data = rng.uniform(
+        bounds_low, bounds_high, size=(n_train + n_test, len(bounds_low))
+    )
+    y_data = np.asarray(evaluate(x_data)).reshape(-1)
+
+    # Split data into training and testing sets
+    return train_test_split(
+        x_data,
+        y_data,
+        train_size=n_train,
+        random_state=seed,
+    )
+
+
 def simulate_data(
     test_function: str,
     n_train: int,
     n_test: int,
-    seed: int = 1,
+    seed: int = 42,
 ):
     """
     Simulate training and testing data from a specified test function.
@@ -689,25 +584,13 @@ def simulate_data(
         and testing inputs and targets.
 
     Raises:
-        ValueError: If the specified test function name is not recognized.
+        ValueError: If n_train or n_test is less than 1, or if the specified
+            test function name is not recognized.
     """
-    # Set-up simulation
-    n_total = n_train + n_test
     synthetic_function = load_test_function(test_function)
-    bounds_low = [b[0] for b in synthetic_function._bounds]
-    bounds_high = [b[1] for b in synthetic_function._bounds]
+    bounds = np.array(synthetic_function._bounds, dtype=float).T
 
-    # Sample random data from test function
-    rng = np.random.default_rng(seed)
-    x_data = rng.uniform(bounds_low, bounds_high, size=(n_total, 2))
-    y_data = np.array(synthetic_function(torch.tensor(x_data)))
+    def evaluate(x: npt.NDArray) -> npt.NDArray:
+        return synthetic_function(torch.as_tensor(x)).detach().numpy()
 
-    # Split data into training and testing sets
-    x_train, x_test, y_train, y_test = train_test_split(
-        x_data,
-        y_data,
-        train_size=n_train,
-        random_state=seed,
-    )
-
-    return x_train, x_test, y_train, y_test
+    return sample_and_split(evaluate, bounds[0], bounds[1], n_train, n_test, seed)

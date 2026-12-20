@@ -8,6 +8,7 @@ from surmod.gaussian_process import (
     PeriodicKernel,
     RBFKernel,
     ScaleKernel,
+    fit_gpytorch_mll_multistart,
 )
 
 
@@ -37,8 +38,7 @@ def surrogate(train_data, test_data):
         kernel="rbf",
         optimization_restarts=1,
     )
-    gp.model.eval()
-    gp.mll.eval()
+    gp.fit()
     return gp
 
 
@@ -109,6 +109,7 @@ def test_predict_with_explicit_x_tensor(surrogate):
     assert std.shape == (2,)
 
 
+@pytest.mark.filterwarnings("ignore:The GP has not been fit")
 def test_predict_raises_without_any_inputs(train_data):
     x_train, y_train = train_data
     gp = GPSurrogate(x_train=x_train, y_train=y_train)
@@ -162,6 +163,7 @@ def test_sample_posterior_uses_x_test(surrogate):
     assert samples.shape == (2, 4)
 
 
+@pytest.mark.filterwarnings("ignore:The GP has not been fit")
 def test_sample_posterior_raises_without_inputs(train_data):
     x_train, y_train = train_data
     gp = GPSurrogate(x_train=x_train, y_train=y_train)
@@ -284,6 +286,20 @@ def test_invalid_bounds_raise_clear_error(train_data, name, bounds):
 
     with pytest.raises(ValueError, match=f"{name} must satisfy 0 < low < high"):
         GPSurrogate(x_train=x_train, y_train=y_train, **{name: bounds})
+
+
+@pytest.mark.parametrize("restarts", [0, -1])
+def test_non_positive_optimization_restarts_raise_clear_error(train_data, restarts):
+    x_train, y_train = train_data
+
+    with pytest.raises(ValueError, match="optimization_restarts must be at least 1"):
+        GPSurrogate(x_train=x_train, y_train=y_train, optimization_restarts=restarts)
+
+
+@pytest.mark.parametrize("restarts", [0, -1])
+def test_multistart_fit_rejects_non_positive_restarts(restarts):
+    with pytest.raises(ValueError, match="n_restarts must be at least 1"):
+        fit_gpytorch_mll_multistart(lambda: None, n_restarts=restarts)
 
 
 @pytest.mark.parametrize("bounds", [(1.0,), (1.0, 2.0, 3.0), 5.0])
@@ -452,3 +468,140 @@ def test_compute_max_error_rejects_row_count_that_does_not_match_inputs():
 
     with pytest.raises(ValueError, match="not a multiple"):
         GPSurrogate.compute_max_error(np.zeros(6), np.zeros(6), inputs)
+
+
+def test_fit_leaves_the_global_random_state_alone(train_data):
+    x_train, y_train = train_data
+    np.random.seed(123)
+    torch.manual_seed(123)
+    expected_np = np.random.get_state()[1].copy()
+    expected_torch = torch.get_rng_state().clone()
+
+    GPSurrogate(x_train=x_train, y_train=y_train, optimization_restarts=2, seed=5).fit()
+
+    assert np.array_equal(np.random.get_state()[1], expected_np)
+    assert torch.equal(torch.get_rng_state(), expected_torch)
+
+
+def _coverage_from_plot(monkeypatch, gp, **plot_kwargs):
+    """Run plot_test_predictions and return the coverage the plot would show."""
+    captured = {}
+
+    def fake_parity_plot(**kwargs):
+        observed = np.asarray(kwargs["observed_values"])
+        predicted = np.asarray(kwargs["predicted_values"])
+        if kwargs.get("interval_bounds") is not None:
+            lower, upper = (np.asarray(b) for b in kwargs["interval_bounds"])
+        else:
+            half_width = 1.96 * np.asarray(kwargs["uncertainty"])
+            lower, upper = predicted - half_width, predicted + half_width
+        captured["coverage"] = float(np.mean((observed >= lower) & (observed <= upper)))
+
+    monkeypatch.setattr("surmod.gaussian_process.save_parity_plot", fake_parity_plot)
+    gp.plot_test_predictions("unit_test_plot", **plot_kwargs)
+    return captured["coverage"]
+
+
+def test_logged_and_plotted_coverage_agree(train_data, test_data, monkeypatch):
+    # Use noisy targets so the nugget changes the intervals.
+    x_train, y_train = train_data
+    x_test, y_test = test_data
+    rng = np.random.default_rng(0)
+    gp = GPSurrogate(
+        x_train=x_train,
+        y_train=y_train + rng.normal(scale=0.2, size=y_train.shape),
+        x_test=x_test,
+        y_test=y_test + rng.normal(scale=0.2, size=y_test.shape),
+        optimization_restarts=2,
+        seed=0,
+    )
+    gp.fit()
+
+    assert _coverage_from_plot(monkeypatch, gp) == pytest.approx(
+        gp.evaluate()["coverage"]
+    )
+
+
+def test_evaluate_intervals_include_the_nugget_by_default(surrogate):
+    with_nugget = surrogate.evaluate()
+    without_nugget = surrogate.evaluate(include_nugget=False)
+
+    assert np.all(with_nugget["std"] >= without_nugget["std"])
+    assert np.any(with_nugget["std"] > without_nugget["std"])
+
+
+def test_plot_back_transforms_log_outputs_and_keeps_coverage(
+    train_data, test_data, monkeypatch
+):
+    x_train, y_train = train_data
+    x_test, y_test = test_data
+    gp = GPSurrogate(
+        x_train=x_train,
+        y_train=np.log(y_train + 2.0),
+        x_test=x_test,
+        y_test=np.log(y_test + 2.0),
+        optimization_restarts=1,
+        seed=0,
+    )
+    gp.fit()
+
+    # exp is increasing, so back-transforming the intervals must not change which
+    # test points they contain.
+    assert _coverage_from_plot(
+        monkeypatch, gp, inverse_transform=np.exp
+    ) == pytest.approx(gp.evaluate()["coverage"])
+
+
+def test_gp_fit_without_a_seed_is_reproducible_and_uses_the_default_seed(train_data):
+    x_train, y_train = train_data
+
+    def fitted_lengthscale(**kwargs):
+        gp = GPSurrogate(
+            x_train=x_train, y_train=y_train, optimization_restarts=2, **kwargs
+        )
+        gp.fit()
+        return gp.get_fitted_parameters()["lengthscale"]
+
+    # Different global states, no seed given: the default seed makes the fit repeat.
+    np.random.seed(1)
+    torch.manual_seed(1)
+    first = fitted_lengthscale()
+    np.random.seed(2)
+    torch.manual_seed(2)
+    second = fitted_lengthscale()
+
+    assert first == second
+    assert first == fitted_lengthscale(seed=42)
+
+
+def test_unfitted_gp_is_not_marked_fitted(train_data):
+    x_train, y_train = train_data
+
+    assert not GPSurrogate(x_train=x_train, y_train=y_train).is_fitted
+
+
+@pytest.mark.parametrize(
+    "method", ["predict", "sample_posterior", "posterior_gradient"]
+)
+def test_using_an_unfitted_gp_warns(train_data, method):
+    x_train, y_train = train_data
+    gp = GPSurrogate(x_train=x_train, y_train=y_train)
+
+    with pytest.warns(UserWarning, match="has not been fit"):
+        getattr(gp, method)(x_train)
+
+
+@pytest.mark.parametrize(
+    "method", ["predict", "sample_posterior", "posterior_gradient"]
+)
+def test_using_a_fitted_gp_does_not_warn(surrogate, method, recwarn):
+    assert surrogate.is_fitted
+
+    getattr(surrogate, method)(np.array([[0.25], [0.75]]))
+
+    assert not [w for w in recwarn if "has not been fit" in str(w.message)]
+
+
+def test_fitted_mll_is_attached_to_fitted_model(surrogate):
+    assert surrogate.mll.model is surrogate.model
+    assert surrogate.mll.likelihood is surrogate.model.likelihood

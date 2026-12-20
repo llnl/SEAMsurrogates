@@ -1,8 +1,19 @@
+import matplotlib
+
+matplotlib.use("Agg")
+
+import matplotlib.pyplot as plt
 import pytest
 import torch
 from torch import nn
 
-from surmod.neural_network import NeuralNet
+from surmod.neural_network import (
+    NeuralNet,
+    TrainingRunHistory,
+    plot_losses,
+    plot_losses_multiplot,
+    train,
+)
 
 
 def _layer_types(model: NeuralNet) -> list[type]:
@@ -87,3 +98,102 @@ def test_neural_net_without_hidden_layers_is_linear():
 
     assert fit_error(y_linear) < 1e-4
     assert fit_error(y_nonlinear) > 1e-2
+
+
+def test_train_leaves_the_global_random_state_alone():
+    x = torch.linspace(-1, 1, 20).reshape(-1, 1)
+    y = 2.0 * x.reshape(-1)
+    torch.manual_seed(123)
+    expected = torch.get_rng_state().clone()
+
+    train(
+        x_train=x,
+        y_train=y,
+        x_test=x,
+        y_test=y,
+        hidden_sizes=[4],
+        n_epochs=2,
+        learning_rate=0.01,
+        batch_size=5,
+        seed=7,
+        initialize_weights_normal=False,
+    )
+
+    assert torch.equal(torch.get_rng_state(), expected)
+
+
+def test_train_is_reproducible_for_a_given_seed():
+    x = torch.linspace(-1, 1, 20).reshape(-1, 1)
+    y = 2.0 * x.reshape(-1)
+    kwargs = {
+        "x_train": x,
+        "y_train": y,
+        "x_test": x,
+        "y_test": y,
+        "hidden_sizes": [4],
+        "n_epochs": 3,
+        "learning_rate": 0.01,
+        "batch_size": 5,
+        "seed": 7,
+        "initialize_weights_normal": True,
+    }
+
+    torch.manual_seed(1)
+    first = train(**kwargs)[1]
+    torch.manual_seed(2)
+    second = train(**kwargs)[1]
+
+    assert first == second
+
+
+@pytest.mark.parametrize(
+    "hid_dims, learning_rates",
+    [([8], [1e-3]), ([8], [1e-3, 1e-4]), ([8, 12], [1e-3]), ([8, 12], [1e-3, 1e-4])],
+)
+@pytest.mark.parametrize("squeeze", [True, False])
+def test_plot_losses_multiplot_handles_any_grid_shape(
+    hid_dims, learning_rates, squeeze, tmp_path
+):
+    history = TrainingRunHistory(train_losses=[1.0, 0.5], test_losses=[1.2, 0.7])
+    results = {(h, lr): history for h in hid_dims for lr in learning_rates}
+    fig, axs = plt.subplots(len(hid_dims), len(learning_rates), squeeze=squeeze)
+
+    plot_losses_multiplot(results, learning_rates, hid_dims, fig, axs, "demo", tmp_path)
+
+    assert len(list(tmp_path.glob("multi_loss_vs_epoch_demo_*.png"))) == 1
+
+
+@pytest.mark.parametrize("n_epochs", [0, -1])
+def test_train_rejects_fewer_than_one_epoch(n_epochs):
+    x = torch.rand(6, 2)
+    y = torch.rand(6)
+
+    with pytest.raises(ValueError, match="n_epochs must be at least 1"):
+        train(x, y, x, y, [4], n_epochs, 0.01, 3, initialize_weights_normal=False)
+
+
+@pytest.mark.parametrize(
+    "train_losses, test_losses, match",
+    [
+        ([], [], "empty"),
+        ([1.0], [], "empty"),
+        ([1.0, 0.5], [1.0], "same length"),
+    ],
+)
+def test_plot_losses_rejects_unusable_histories(
+    train_losses, test_losses, match, tmp_path
+):
+    with pytest.raises(ValueError, match=match):
+        plot_losses(train_losses, test_losses, "demo", tmp_path)
+
+    assert not list(tmp_path.glob("*.png"))
+
+
+def test_plot_losses_multiplot_rejects_empty_histories(tmp_path):
+    empty = TrainingRunHistory(train_losses=[], test_losses=[])
+    fig, axs = plt.subplots(1, 1, squeeze=False)
+
+    with pytest.raises(ValueError, match="empty"):
+        plot_losses_multiplot(
+            {(8, 1e-3): empty}, [1e-3], [8], fig, axs, "demo", tmp_path
+        )

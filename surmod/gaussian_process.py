@@ -3,7 +3,9 @@ Gaussian process surrogate modeling with BoTorch and GPyTorch.
 """
 
 import copy
+import logging
 import warnings
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -25,34 +27,7 @@ from sklearn.metrics import mean_squared_error, root_mean_squared_error
 from surmod import test_functions
 from surmod.utils import save_figure, save_parity_plot
 
-
-def nugget_to_bounds(nugget: float) -> tuple[float, float]:
-    """
-    Convert a fixed nugget value to tight noise bounds for GP fitting.
-
-    This helper creates a narrow constraint interval around a desired nugget
-    value, useful when you want to fix the GP likelihood noise to a specific
-    value or keep it very close to one.
-
-    Args:
-        nugget: The target nugget (likelihood noise) value. Must be > 0.
-
-    Returns:
-        A tuple (low, high) suitable for passing as noise_bounds to GPSurrogate.
-
-    Raises:
-        ValueError: If nugget <= 0.
-
-    Examples:
-        >>> nugget_to_bounds(1e-6)
-        (9.999e-07, 1.0001e-06)
-    """
-    if nugget <= 0.0:
-        raise ValueError("nugget must be > 0.")
-    delta = nugget / 10000.0
-    low = max(nugget - delta, 1e-20)
-    high = nugget + delta
-    return (low, high)
+logger = logging.getLogger(__name__)
 
 
 def _validate_bounds(name: str, bounds: tuple[float, float]) -> None:
@@ -81,7 +56,9 @@ def _validate_bounds(name: str, bounds: tuple[float, float]) -> None:
         raise ValueError(f"{name} must satisfy 0 < low < high, got ({low}, {high}).")
 
 
-def _sample_log_uniform(constraint, default_range: tuple[float, float]) -> float:
+def _sample_log_uniform(
+    constraint, default_range: tuple[float, float], rng: np.random.RandomState
+) -> float:
     """
     Draw a random starting value log-uniformly within a parameter constraint.
 
@@ -94,6 +71,7 @@ def _sample_log_uniform(constraint, default_range: tuple[float, float]) -> float
         constraint: GPyTorch interval constraint with ``lower_bound`` and
             ``upper_bound``.
         default_range: Preferred ``(low, high)`` range for starting values.
+        rng: Random number generator used for the draw.
 
     Returns:
         A starting value inside the constraint's bounds.
@@ -110,13 +88,13 @@ def _sample_log_uniform(constraint, default_range: tuple[float, float]) -> float
     if start_high <= start_low or not np.isfinite(start_high):
         return start_low
 
-    return float(10 ** np.random.uniform(np.log10(start_low), np.log10(start_high)))
+    return float(10 ** rng.uniform(np.log10(start_low), np.log10(start_high)))
 
 
 def fit_gpytorch_mll_multistart(
     build_model_and_mll,
     n_restarts: int = 10,
-    seed: int | None = None,
+    seed: int = 42,
 ) -> tuple[SingleTaskGP, ExactMarginalLogLikelihood, float]:
     """
     Fit a Gaussian process marginal log likelihood from multiple random starts.
@@ -129,19 +107,33 @@ def fit_gpytorch_mll_multistart(
         build_model_and_mll: Callable that returns a newly initialized
             ``(model, mll)`` pair.
         n_restarts: Number of independent fitting attempts. Defaults to 10.
-        seed: Optional random seed for reproducible initialization.
+        seed: Random seed for reproducible initialization.
 
     Raises:
+        ValueError: If ``n_restarts`` is less than 1.
         RuntimeError: If all fitting attempts fail or produce non-finite losses.
 
     Returns:
         A tuple containing the best fitted model, its marginal log likelihood,
         and the corresponding loss value.
     """
-    if seed is not None:
-        torch.manual_seed(seed)
-        np.random.seed(seed)
+    if n_restarts < 1:
+        raise ValueError(f"n_restarts must be at least 1, got {n_restarts}.")
 
+    # Seed an isolated generator, and scope the torch seed to this call, so fitting
+    # reproduces for a given seed without changing the caller's global random state.
+    rng = np.random.RandomState(seed)
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(seed)
+        return _multistart_fit(build_model_and_mll, n_restarts, rng)
+
+
+def _multistart_fit(
+    build_model_and_mll,
+    n_restarts: int,
+    rng: np.random.RandomState,
+) -> tuple[SingleTaskGP, ExactMarginalLogLikelihood, float]:
+    """Run the restarts for ``fit_gpytorch_mll_multistart`` and return the best fit."""
     best_model: SingleTaskGP | None = None
     best_mll: ExactMarginalLogLikelihood | None = None
     best_loss = float("inf")
@@ -155,19 +147,19 @@ def fit_gpytorch_mll_multistart(
             if hasattr(model.covar_module.base_kernel, "lengthscale"):
                 base_kernel: Any = model.covar_module.base_kernel
                 model.covar_module.base_kernel.lengthscale = _sample_log_uniform(
-                    base_kernel.raw_lengthscale_constraint, (1e-2, 10.0)
+                    base_kernel.raw_lengthscale_constraint, (1e-2, 10.0), rng
                 )
 
             if hasattr(model.covar_module, "outputscale"):
                 covar_module: Any = model.covar_module
                 model.covar_module.outputscale = _sample_log_uniform(
-                    covar_module.raw_outputscale_constraint, (1e-1, 10.0)
+                    covar_module.raw_outputscale_constraint, (1e-1, 10.0), rng
                 )
 
             if hasattr(model.likelihood, "noise") and not _noise_is_fixed(model):
                 noise_constraint = model.likelihood.noise_covar.raw_noise_constraint
                 model.likelihood.noise = _sample_log_uniform(
-                    noise_constraint, (1e-16, float("inf"))
+                    noise_constraint, (1e-16, float("inf")), rng
                 )
 
         abnormal = False
@@ -197,15 +189,19 @@ def fit_gpytorch_mll_multistart(
                 output = model(model.train_inputs[0])
                 loss = -mll(output, model.train_targets).item()
         except (RuntimeError, ValueError) as e:
-            print(f"restart {i + 1}/{n_restarts}, failed to evaluate loss: {e}")
+            logger.warning(
+                "restart %d/%d, failed to evaluate loss: %s", i + 1, n_restarts, e
+            )
             for msg in warning_msgs:
-                print(f"  warning: {msg}")
+                logger.warning("  warning: %s", msg)
             continue
 
         if not np.isfinite(loss):
-            print(f"restart {i + 1}/{n_restarts}, loss is not finite, skipping")
+            logger.warning(
+                "restart %d/%d, loss is not finite, skipping", i + 1, n_restarts
+            )
             for msg in warning_msgs:
-                print(f"  warning: {msg}")
+                logger.warning("  warning: %s", msg)
             continue
 
         if fit_failed:
@@ -215,15 +211,17 @@ def fit_gpytorch_mll_multistart(
         else:
             status = "OK"
 
-        print(f"restart {i + 1}/{n_restarts}, loss={loss:.6f}, status={status}")
+        logger.info(
+            "restart %d/%d, loss=%.6f, status=%s", i + 1, n_restarts, loss, status
+        )
 
         for msg in warning_msgs:
-            print(f"  warning: {msg}")
+            logger.warning("  warning: %s", msg)
 
         if loss < best_loss:
             best_loss = loss
-            best_model = copy.deepcopy(model)
-            best_mll = copy.deepcopy(mll)
+            # Copy together so the MLL keeps pointing at the copied model.
+            best_model, best_mll = copy.deepcopy((model, mll))
 
     if best_model is None or best_mll is None:
         raise RuntimeError("All multistart GP fits failed or produced invalid losses.")
@@ -285,7 +283,7 @@ class GPSurrogate:
         outputscale_bounds: tuple[float, float] = (1e-3, 1e3),
         optimization_restarts: int = 3,
         fixed_noise: float | None = None,
-        seed: int | None = None,
+        seed: int = 42,
     ) -> None:
         """
         Initialize the GP surrogate model.
@@ -316,8 +314,13 @@ class GPSurrogate:
                 ``outputscale_bounds`` is not a ``(low, high)`` pair with
                 ``0 < low < high``, or if ``fixed_noise`` is not positive.
                 ``noise_bounds`` is only checked when ``fixed_noise`` is not
-                given.
+                given. Also raised if ``optimization_restarts`` is less than 1.
         """
+        if optimization_restarts < 1:
+            raise ValueError(
+                f"optimization_restarts must be at least 1, got {optimization_restarts}."
+            )
+
         self.x_train: torch.Tensor = torch.as_tensor(x_train, dtype=torch.float64)
         self.y_train: torch.Tensor = torch.as_tensor(
             y_train, dtype=torch.float64
@@ -337,7 +340,8 @@ class GPSurrogate:
         self.scale_x: bool = scale_x
         self.scale_outputs: bool = scale_outputs
         self.optimization_restarts: int = optimization_restarts
-        self.seed: int | None = seed
+        self.seed: int = seed
+        self.is_fitted: bool = False
         self.model: SingleTaskGP | None = None
         self.mll: ExactMarginalLogLikelihood | None = None
         _validate_bounds("lengthscale_bounds", lengthscale_bounds)
@@ -395,6 +399,16 @@ class GPSurrogate:
             outputscale_constraint=outputscale_constraint,
         )
 
+    def _warn_if_unfitted(self) -> None:
+        """Warn that the model still has its initial, unoptimized hyperparameters."""
+        if not self.is_fitted:
+            warnings.warn(
+                "The GP has not been fit, so its predictions use the initial "
+                "hyperparameters. Call fit() first.",
+                UserWarning,
+                stacklevel=3,
+            )
+
     def _build_fresh_model_and_mll(self):
         self._build_model()
         return self.model, self.mll
@@ -451,7 +465,8 @@ class GPSurrogate:
 
         self.model = best_model
         self.mll = best_mll
-        print(f"best loss: {best_loss:.6f}")
+        self.is_fitted = True
+        logger.info("best loss: %.6f", best_loss)
         self.model.eval()
         self.mll.eval()
 
@@ -471,9 +486,13 @@ class GPSurrogate:
 
         Returns:
             A tuple ``(mean, std)`` of NumPy arrays.
+
+        Warns:
+            UserWarning: If ``fit()`` has not been called.
         """
         if self.model is None:
             raise ValueError("Model has not been built.")
+        self._warn_if_unfitted()
 
         if x is None:
             if self.x_test is None:
@@ -495,11 +514,18 @@ class GPSurrogate:
 
         return mean, std
 
-    def evaluate(self, include_nugget: bool = False) -> dict[str, Any]:
+    def evaluate(self, include_nugget: bool = True) -> dict[str, Any]:
         """
         Evaluate the GP model on the stored test dataset.
 
-        Computes MSE, RMSE, and 95 percent interval coverage.
+        Computes MSE, RMSE, and 95 percent interval coverage. Test targets are
+        observations, so by default the intervals include the observation noise
+        (nugget). This is the same setting ``plot_test_predictions`` uses, so
+        logged and plotted coverage agree.
+
+        Args:
+            include_nugget: If ``True``, include observation noise in the
+                predictive intervals used for coverage.
 
         Returns:
             Dictionary of evaluation metrics and predictions.
@@ -595,6 +621,7 @@ class GPSurrogate:
         """
         if self.model is None:
             raise ValueError("Model has not been built.")
+        self._warn_if_unfitted()
 
         if x is None:
             if self.x_test is None:
@@ -628,6 +655,7 @@ class GPSurrogate:
         """
         if self.model is None:
             raise ValueError("Model has not been built.")
+        self._warn_if_unfitted()
 
         x_tensor = torch.as_tensor(x, dtype=torch.float64, device=self.x_train.device)
         x_tensor = x_tensor.clone().detach().requires_grad_(True)
@@ -650,6 +678,7 @@ class GPSurrogate:
         self,
         dataset: str,
         plots_dir: Path = Path("plots"),
+        inverse_transform: Callable[[NDArray], NDArray] | None = None,
     ) -> None:
         """
         Plot observed versus predicted test values with 95 percent intervals.
@@ -657,22 +686,42 @@ class GPSurrogate:
         Args:
             dataset: Dataset name used in the plot title and filename.
             plots_dir: Directory where plots are saved. Defaults to "plots".
+            inverse_transform: Optional increasing function that maps values from
+                the units the model was trained in back to the units to plot, for
+                example ``np.exp`` when the outputs were log-transformed. It is
+                applied to the observed values, the predictions, and the interval
+                bounds, so the plot matches metrics reported in those units.
         """
         if self.x_test is None or self.y_test is None:
             raise ValueError("x_test and y_test must be provided for plotting.")
 
-        results = self.evaluate(include_nugget=True)
+        results = self.evaluate()
         prediction_mean = results["mean"]
         std_dev = results["std"]
         observed = self.y_test.squeeze(-1).cpu().numpy()
 
         timestamp = datetime.now().strftime("%m%d_%H%M%S")
         path_to_plot = plots_dir / f"{dataset}_test_predictions_{timestamp}.png"
+        title = dataset.replace("_", " ").capitalize()
+
+        if inverse_transform is None:
+            save_parity_plot(
+                observed_values=observed,
+                predicted_values=prediction_mean,
+                uncertainty=std_dev,
+                title=title,
+                output_path=path_to_plot,
+            )
+            return
+
         save_parity_plot(
-            observed_values=observed,
-            predicted_values=prediction_mean,
-            uncertainty=std_dev,
-            title=dataset.replace("_", " ").capitalize(),
+            observed_values=inverse_transform(observed),
+            predicted_values=inverse_transform(prediction_mean),
+            interval_bounds=(
+                inverse_transform(prediction_mean - 1.96 * std_dev),
+                inverse_transform(prediction_mean + 1.96 * std_dev),
+            ),
+            title=title,
             output_path=path_to_plot,
         )
 
@@ -680,8 +729,6 @@ class GPSurrogate:
         self,
         test_rmse: float,
         test_function: str,
-        scale_x: bool = False,
-        normalize_y: bool = False,
         plots_dir: Path = Path("plots"),
     ) -> None:
         """
@@ -690,8 +737,6 @@ class GPSurrogate:
         Args:
             test_rmse: Test-set RMSE displayed in the figure title.
             test_function: Name of the underlying test function.
-            scale_x: Whether input scaling was applied.
-            normalize_y: Whether output normalization was applied.
             plots_dir: Directory where plots are saved. Defaults to "plots".
         """
         if self.model is None:
@@ -709,9 +754,13 @@ class GPSurrogate:
         x1_grid, x2_grid = np.meshgrid(x1, x2)
         x_grid = np.vstack([x1_grid.ravel(), x2_grid.ravel()]).T
 
-        y_grid = np.array(
-            [synthetic_function(torch.tensor(x)) for x in x_grid]
-        ).reshape(x1_grid.shape)
+        y_grid = (
+            synthetic_function(torch.as_tensor(x_grid))
+            .detach()
+            .cpu()
+            .numpy()
+            .reshape(x1_grid.shape)
+        )
 
         mu, _ = self.predict(x_grid)
         mu = mu.reshape(x1_grid.shape)
@@ -719,8 +768,7 @@ class GPSurrogate:
         x_train_plot = self.x_train.detach().cpu().numpy()
         y_train_plot = self.y_train.squeeze(-1).detach().cpu().numpy()
 
-        likelihood: Any = self.model.likelihood
-        alpha_like = float(likelihood.noise.detach().cpu().item())
+        noise_line = self._noise_title_line()
 
         fig = plt.figure()
         ax = fig.add_subplot(111, projection="3d")
@@ -748,10 +796,10 @@ class GPSurrogate:
         title_lines = [
             f"{test_function} Test Function and GP Mean",
             f"Training samples: {len(x_train_plot)}",
-            f"Alpha: {alpha_like}",
+            noise_line,
             f"kernel: {self.get_fitted_kernel_label()}",
-            f"Scale_x: {scale_x}",
-            f"Normalize_y: {normalize_y}",
+            f"Scale_x: {self.scale_x}",
+            f"Normalize_y: {self.scale_outputs}",
             f"Test RMSE: {test_rmse:.5f}",
         ]
 
@@ -771,8 +819,6 @@ class GPSurrogate:
         self,
         test_rmse: float,
         test_function: str,
-        scale_x: bool = False,
-        normalize_y: bool = False,
         plots_dir: Path = Path("plots"),
     ) -> None:
         """
@@ -781,8 +827,6 @@ class GPSurrogate:
         Args:
             test_rmse: Test-set RMSE displayed in the figure title.
             test_function: Name of the underlying test function.
-            scale_x: Whether input scaling was applied.
-            normalize_y: Whether output normalization was applied.
             plots_dir: Directory where plots are saved. Defaults to "plots".
         """
         if self.model is None:
@@ -805,8 +849,7 @@ class GPSurrogate:
 
         x_train_plot = self.x_train.detach().cpu().numpy()
 
-        likelihood: Any = self.model.likelihood
-        alpha_like = float(likelihood.noise.detach().cpu().item())
+        noise_line = self._noise_title_line()
 
         fig, ax = plt.subplots(figsize=(8, 6))
         ax.grid(False)
@@ -831,17 +874,18 @@ class GPSurrogate:
         title_lines = [
             f"{test_function} GP Predictive Standard Deviation",
             f"Training samples: {len(x_train_plot)}",
-            f"Alpha: {alpha_like}",
+            noise_line,
             f"kernel: {self.get_fitted_kernel_label()}",
-            f"Scale_x: {scale_x}",
-            f"Normalize_y: {normalize_y}",
+            f"Scale_x: {self.scale_x}",
+            f"Normalize_y: {self.scale_outputs}",
             f"Test RMSE: {test_rmse:.5f}",
         ]
 
         ax.set_xlabel("x1")
         ax.set_ylabel("x2")
         ax.set_title("\n".join(title_lines))
-        legend = ax.legend(loc="upper right")
+        # White text is readable on the dark colormap only without a legend frame.
+        legend = ax.legend(loc="upper right", frameon=False)
         for text in legend.get_texts():
             text.set_color("white")
 
@@ -851,6 +895,19 @@ class GPSurrogate:
         path_to_plot = plots_dir / f"{test_function}_gp_std_dev_{timestamp}.png"
         plt.tight_layout()
         save_figure(fig, path_to_plot)
+
+    def _noise_title_line(self) -> str:
+        """
+        Return a plot-title line for the fitted likelihood noise variance.
+
+        The likelihood noise is the variance of the Gaussian observation noise.
+        It is in standardized output units when ``scale_outputs`` is True, so the
+        line says so.
+        """
+        likelihood: Any = self.model.likelihood  # type: ignore[union-attr]
+        noise = float(likelihood.noise.detach().cpu().item())
+        units = " (standardized units)" if self.scale_outputs else ""
+        return f"Noise variance{units}: {noise}"
 
     def get_fitted_parameters(self) -> dict[str, Any]:
         """

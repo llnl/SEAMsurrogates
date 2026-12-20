@@ -29,7 +29,7 @@ import torch
 
 from surmod import data_processing
 from surmod import neural_network as nn
-from surmod.utils import log_results
+from surmod.utils import log_results, setup_script_logging
 
 
 def parse_arguments() -> argparse.Namespace:
@@ -116,7 +116,7 @@ def parse_arguments() -> argparse.Namespace:
         "--learning-rate",
         type=float,
         default=0.001,
-        help="Learning rate for SGD optimization.",
+        help="Learning rate for the Adam optimizer.",
     )
 
     nn_options.add_argument(
@@ -136,6 +136,7 @@ def parse_arguments() -> argparse.Namespace:
 def main() -> None:
     """Train a neural-network surrogate on a dataset and save plots."""
     args = parse_arguments()
+    setup_script_logging()
     dataset = args.dataset
     n_train = args.n_train
     n_test = args.n_test
@@ -175,7 +176,7 @@ def main() -> None:
     )
     print("Data subset shape:", df.shape)
     x_train, x_test, y_train, y_test = data_processing.split_data(
-        df, LHD=lhd, n_train=n_train, seed=seed
+        df, method="lhd" if lhd else "random", n_train=n_train, seed=seed
     )
 
     # Apply log transform to outputs if requested
@@ -212,11 +213,25 @@ def main() -> None:
         epochs,
         learning_rate,
         batch_size,
-        seed,
-        initialize_weights_normal,
-        activation,
+        initialize_weights_normal=initialize_weights_normal,
+        seed=seed,
+        activation=activation,
     )
     elapsed_time = time.time() - start_time
+
+    # Predict, then report errors in original output units (undoing the
+    # standardization and, if used, the log transform)
+    model.eval()
+    with torch.no_grad():
+        predictions_train = model(x_train_t)
+        predictions_test = model(x_test_t)
+
+    y_train_orig = nn.to_original_units(y_train_t, y_scaler, exp=log_y)
+    y_test_orig = nn.to_original_units(y_test_t, y_scaler, exp=log_y)
+    pred_train_orig = nn.to_original_units(predictions_train, y_scaler, exp=log_y)
+    pred_test_orig = nn.to_original_units(predictions_test, y_scaler, exp=log_y)
+    train_rmse = nn.rmse(y_train_orig, pred_train_orig)
+    test_rmse = nn.rmse(y_test_orig, pred_test_orig)
 
     # Log results
     timestamp = datetime.now().strftime("%m%d_%H%M%S")
@@ -231,8 +246,10 @@ def main() -> None:
         f"Learning rate: {learning_rate}",
         f"Batch size: {batch_size}",
         f"Epochs: {epochs}",
-        f"Final train loss: {train_losses[-1]:.5e}",
-        f"Final test loss: {test_losses[-1]:.5e}",
+        f"Final train loss (MSE, training units): {train_losses[-1]:.5e}",
+        f"Final test loss (MSE, training units): {test_losses[-1]:.5e}",
+        f"Train RMSE (original units): {train_rmse:.5e}",
+        f"Test RMSE (original units): {test_rmse:.5e}",
         f"Elapsed time for training NN: {elapsed_time:.3f} seconds\n",
     ]
     log_message = "\n".join(log_lines)
@@ -245,30 +262,13 @@ def main() -> None:
     )
 
     # Plot train and test loss over epochs
-    nn.plot_losses(train_losses, test_losses, dataset, plots_dir)
-
-    # Get neural network predictions
-    model.eval()  # Set the model to evaluation mode
-    with torch.no_grad():
-        predictions = model(x_test_t)
-
-    # Back-transform predictions and test outputs for plotting
-    # First denormalize, then (if log was applied) exponentiate
-    y_test_plot = y_scaler.inverse_transform(y_test_t.numpy().reshape(-1, 1)).reshape(
-        -1
+    nn.plot_losses(
+        train_losses, test_losses, dataset, plots_dir, final_test_rmse=test_rmse
     )
-    predictions_plot = y_scaler.inverse_transform(
-        predictions.numpy().reshape(-1, 1)
-    ).reshape(-1)
 
-    if log_y:
-        y_test_plot = np.exp(y_test_plot)
-        predictions_plot = np.exp(predictions_plot)
-
-    nn.plot_predictions(
-        torch.tensor(y_test_plot),
-        torch.tensor(predictions_plot),
-        test_losses[-1],
+    nn.plot_test_predictions(
+        torch.as_tensor(y_test_orig),
+        torch.as_tensor(pred_test_orig),
         dataset,
         plots_dir,
     )

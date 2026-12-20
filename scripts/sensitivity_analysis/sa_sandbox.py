@@ -33,7 +33,7 @@ from sklearn.metrics import mean_absolute_error, root_mean_squared_error
 from surmod import sensitivity_analysis as sa
 from surmod.gaussian_process import GPSurrogate
 from surmod.test_functions import get_input_spec, get_variable_names
-from surmod.utils import log_results, save_figure
+from surmod.utils import log_results, save_figure, setup_script_logging
 
 
 def parse_arguments():
@@ -61,7 +61,7 @@ def parse_arguments():
         type=str,
         choices=["parabola", "otlcircuit", "piston", "wingweight", "borehole"],
         default="parabola",
-        help="Choose test function.",
+        help="Test function to use. Supported: parabola, otlcircuit, piston, wingweight, borehole.",
     )
 
     experiment.add_argument(
@@ -77,7 +77,7 @@ def parse_arguments():
         "--n-test",
         type=int,
         default=100,
-        help="Number of points to have in testing data set.",
+        help="Number of test samples.",
     )
 
     experiment.add_argument(
@@ -105,6 +105,7 @@ def parse_arguments():
     )
 
     gp_options.add_argument(
+        "-sx",
         "--scale-x",
         action=argparse.BooleanOptionalAction,
         default=True,
@@ -116,7 +117,7 @@ def parse_arguments():
         "--normalize-y",
         action="store_true",
         default=False,
-        help="Standardize outputs (maps to GPSurrogate.scale_outputs).",
+        help="Standardize outputs to zero mean and unit variance using training data.",
     )
 
     gp_options.add_argument(
@@ -170,6 +171,7 @@ def parse_arguments():
 def main():
     """Run surrogate-based sensitivity analysis on a synthetic test function."""
     args = parse_arguments()
+    setup_script_logging()
     test_function = args.test_function
     n_train = args.n_train
     n_test = args.n_test
@@ -191,8 +193,12 @@ def main():
     _, _, bounds_list = get_input_spec(test_function)
     bounds = np.array(bounds_list, dtype=float)
 
+    # Only the parabola has coefficients; the other functions take none.
+    function_kwargs = (
+        {"beta1": b1, "beta2": b2, "beta12": b12} if test_function == "parabola" else {}
+    )
     x_train, x_test, y_train, y_test = sa.simulate_sa_data(
-        test_function, n_train, n_test, b1, b2, b12, seed=seed
+        test_function, n_train, n_test, seed=seed, **function_kwargs
     )
 
     # Get variable names from test_functions module

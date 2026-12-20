@@ -37,7 +37,7 @@ from mpl_toolkits.mplot3d import Axes3D
 
 from surmod import bayesian_optimization as bo
 from surmod.test_functions import load_test_function
-from surmod.utils import log_results, save_figure
+from surmod.utils import log_results, save_figure, setup_script_logging
 
 
 def parse_arguments() -> argparse.Namespace:
@@ -122,6 +122,7 @@ def parse_arguments() -> argparse.Namespace:
         help="Use isotropic kernel (single lengthscale for all inputs).",
     )
     bo_options.add_argument(
+        "-sx",
         "--scale-x",
         action=argparse.BooleanOptionalAction,
         default=True,
@@ -132,7 +133,7 @@ def parse_arguments() -> argparse.Namespace:
         "--normalize-y",
         action="store_true",
         default=False,
-        help="Standardize outputs (maps to GPSurrogate.scale_outputs).",
+        help="Standardize outputs to zero mean and unit variance using training data.",
     )
     bo_options.add_argument(
         "--fixed-nugget",
@@ -180,8 +181,6 @@ def run_bayesian_optimization(
         Snapshot dictionaries returned by ``bopt.step(...)`` for each
         acquisition iteration.
     """
-    bopt.y_max_history = np.array([np.max(bopt.y_all_data)], dtype=float)
-
     for i in range(bopt.n_acquire):
         snapshot = bopt.step(
             x_grid=x_grid,
@@ -432,7 +431,7 @@ def animate_optimization(
             plt.draw()
             plt.pause(1.0)
 
-        acquired_maxima.append(snap["acquired_max"])
+        acquired_maxima.append(snap["y_max"])
         gp_mean_maxima.append(snap["gp_mean_max_value"])
 
     return frames, np.array(acquired_maxima), np.array(gp_mean_maxima)
@@ -514,6 +513,7 @@ def save_gif(frames: list, test_function: str, plots_dir: Path) -> None:
 def main() -> None:
     """Run Bayesian optimization on a synthetic test function and visualize it."""
     args = parse_arguments()
+    setup_script_logging()
 
     # Set random seeds for reproducibility
     np.random.seed(args.seed)

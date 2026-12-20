@@ -6,6 +6,7 @@ with the naming pattern <dataset>.csv (e.g., jag_icf.csv, borehole.csv, hst_H.cs
 Column names and dimensions are read from CSV headers.
 """
 
+import logging
 import warnings
 from pathlib import Path
 
@@ -15,6 +16,8 @@ from scipy.spatial import cKDTree  # type: ignore
 from scipy.stats import qmc
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler
+
+logger = logging.getLogger(__name__)
 
 # Paths relative to this file's location
 _MODULE_DIR = Path(__file__).parent
@@ -62,31 +65,76 @@ def load_data(
 
     # Select rows
     if random:
-        print(f"Selecting {n_samples} random samples from the {dataset} dataset.\n")
+        logger.info(
+            "Selecting %s random samples from the %s dataset.\n", n_samples, dataset
+        )
         df = df.sample(n=n_samples, random_state=seed)
     else:
-        print(f"Selecting the first {n_samples} samples from the {dataset} dataset.\n")
+        logger.info(
+            "Selecting the first %s samples from the %s dataset.\n", n_samples, dataset
+        )
         df = df.iloc[:n_samples]
 
     return df
 
 
+def nearest_unique_rows(x: np.ndarray, targets: np.ndarray) -> np.ndarray:
+    """
+    Match each target point to the nearest row of ``x``, using each row once.
+
+    Targets are matched in order, so an earlier target keeps its nearest row and a
+    later one takes the nearest row that is still free.
+
+    Args:
+        x: Candidate rows of shape ``(n_rows, n_features)``.
+        targets: Target points of shape ``(n_targets, n_features)``, in the same
+            space as ``x``.
+
+    Returns:
+        Array of ``n_targets`` distinct row indices into ``x``.
+
+    Raises:
+        ValueError: If there are more targets than rows.
+    """
+    if len(targets) > len(x):
+        raise ValueError(
+            f"Cannot match {len(targets)} targets to {len(x)} rows without reuse."
+        )
+
+    tree = cKDTree(x)
+    used: set[int] = set()
+    selected = []
+
+    for point in targets:
+        # Only len(used) rows are taken, so at least one of the len(used) + 1
+        # nearest neighbors is still free.
+        _, indices = tree.query(point, k=len(used) + 1)
+        for idx in np.atleast_1d(indices):
+            if idx not in used:
+                used.add(int(idx))
+                selected.append(int(idx))
+                break
+
+    return np.array(selected, dtype=int)
+
+
 def split_data(
     df: pd.DataFrame,
-    LHD: bool = False,
+    method: str = "random",
     n_train: int = 100,
     seed: int = 42,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """
-    Split data into train and test sets using either Latin Hypercube Design
-    (LHD) or random split.
+    Split data into train and test sets using a random split or a Latin
+    hypercube design.
 
     Args:
         df: Input DataFrame where the last column is the output.
-        LHD: If True, use Latin Hypercube Design for selecting training
-            samples; if False, use random split.
-        n_train: Number of training samples to select. If it equals the number
-            of rows, every row is used for training and the test set is empty.
+        method: How to choose the training rows. ``"random"`` picks them at random;
+            ``"lhd"`` picks the rows closest to a Latin hypercube design. These
+            are the same names ``init_design`` uses for Bayesian optimization.
+        n_train: Number of training samples to select. Must leave at least one
+            row for the test set.
         seed: Random seed for reproducibility.
 
     Returns:
@@ -96,8 +144,9 @@ def split_data(
         y_test: Testing labels array (1D).
 
     Raises:
-        ValueError: If n_train is less than 1 or greater than the total number
-            of samples in df.
+        ValueError: If ``method`` is not ``"random"`` or ``"lhd"``, if n_train is
+            less than 1, or if it is not smaller than the total number of samples
+            in df (the test set cannot be empty).
     """
     # Split the data into features (x) and labels (y)
     data = df.to_numpy()
@@ -105,17 +154,22 @@ def split_data(
     y = data[:, -1]
     n_total, k = x.shape
 
+    if method not in ("random", "lhd"):
+        raise ValueError(f"method must be 'random' or 'lhd', got {method!r}.")
+
     if n_train < 1:
         raise ValueError(f"n_train must be at least 1, got {n_train}.")
 
-    # Ensure n_train is not greater than total_samples
-    if n_train > n_total:
+    # The test set must be non-empty: downstream scaling, training, and metrics
+    # all assume at least one test row.
+    if n_train >= n_total:
         raise ValueError(
-            f"n_train cannot be greater than the total number of samples ({n_total})."
+            f"n_train must be smaller than the total number of samples ({n_total}) "
+            "so the test set is not empty."
         )
 
-    if LHD:
-        print(
+    if method == "lhd":
+        logger.info(
             "Using n_train closest points to Latin Hypercube Design for "
             "training points.\n"
         )
@@ -129,28 +183,7 @@ def split_data(
         x_range = np.where(np.ptp(x, axis=0) > 0, np.ptp(x, axis=0), 1.0)
         x_unit = (x - x_min) / x_range
 
-        # Build KDTree for nearest neighbor search
-        tree = cKDTree(x_unit)
-
-        def query_unique(tree_obj, small_data):
-            used_indices = set()
-            unique_indices = []
-            unique_distances = []
-
-            for point in small_data:
-                # Only len(used_indices) points are taken, so at least one of
-                # the len(used_indices) + 1 nearest neighbors is still free.
-                distances, indices = tree_obj.query(point, k=len(used_indices) + 1)
-                for dist, idx in zip(np.atleast_1d(distances), np.atleast_1d(indices)):
-                    if idx not in used_indices:
-                        used_indices.add(idx)
-                        unique_indices.append(idx)
-                        unique_distances.append(dist)
-                        break
-            return np.array(unique_distances), np.array(unique_indices)
-
-        # Query for unique nearest neighbors
-        _, index = query_unique(tree, x_lhd)
+        index = nearest_unique_rows(x_unit, x_lhd)
 
         x_train = x[index]
         y_train = y[index].reshape(-1)
@@ -158,12 +191,6 @@ def split_data(
         mask[index] = False
         x_test = x[mask]
         y_test = y[mask].reshape(-1)
-    elif n_train == n_total:
-        # train_test_split rejects an empty test set, so shuffle the rows and use
-        # all of them for training, as the LHD branch does.
-        order = np.random.default_rng(seed).permutation(n_total)
-        x_train, y_train = x[order], y[order].reshape(-1)
-        x_test, y_test = x[:0], y[:0].reshape(-1)
     else:
         # Standard random split with exact n_train samples
         x_train, x_test, y_train, y_test = train_test_split(
@@ -176,44 +203,12 @@ def split_data(
         y_train = y_train.reshape(-1)
         y_test = y_test.reshape(-1)
 
-    print(f"x_train shape: {x_train.shape}")
-    print(f"x_test shape:  {x_test.shape}")
-    print(f"y_train shape: {y_train.shape}")
-    print(f"y_test shape:  {y_test.shape}\n")
+    logger.info("x_train shape: %s", x_train.shape)
+    logger.info("x_test shape:  %s", x_test.shape)
+    logger.info("y_train shape: %s", y_train.shape)
+    logger.info("y_test shape:  %s\n", y_test.shape)
 
     return x_train, x_test, y_train, y_test
-
-
-def load_and_split(
-    dataset: str = "jag_icf",
-    n_samples: int = 10000,
-    random_rows: bool = True,
-    seed: int = 42,
-    LHD: bool = False,
-    n_train: int = 100,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """
-    Convenience function: load dataset, then split into train and test.
-
-    Args:
-        dataset: Dataset name (CSV file stem, e.g., 'jag_icf', 'borehole', 'hst_H').
-        n_samples: Number of samples to load from CSV.
-        random_rows: Randomly choose rows or take first n_samples.
-        seed: Random seed used for row sampling and splitting.
-        LHD: Use LHD based train selection if True.
-        n_train: Number of training samples.
-
-    Returns:
-        x_train, x_test, y_train, y_test
-    """
-    df = load_data(
-        dataset=dataset,
-        n_samples=n_samples,
-        random=random_rows,
-        seed=seed,
-    )
-
-    return split_data(df, LHD=LHD, n_train=n_train, seed=seed)
 
 
 def normalize_data(
@@ -225,8 +220,10 @@ def normalize_data(
     """
     Normalize features and targets using StandardScaler (zero mean, unit variance).
 
-    Uses one scaler for all X features and one scaler for y targets.
-    Fits scalers on training data and applies to both train and test sets.
+    Each X feature (column) is standardized separately, using its own mean and
+    standard deviation, and the y targets are standardized the same way. The
+    scalers are fit on the training data only and applied to both the train and
+    test sets, so no test statistics leak into the scaling.
 
     Args:
         x_train: Training features array of shape (n_train, n_features).
