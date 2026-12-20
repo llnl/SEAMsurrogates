@@ -51,7 +51,7 @@ The datasets in the `data` directory are from different sources:
 
 - The JAG ICF dataset is from this [repo](https://github.com/llnl/macc/tree/master).
 - The borehole dataset was simulated from the [borehole function](https://www.sfu.ca/~ssurjano/borehole.html).
-- The datasets that start with `hst` are from simulations of the Hubble Space Telescope (HST), and are sampled from larger datasets available [here](https://bitbucket.org/gramacylab/tpm/src/master/).
+- The datasets that start with `hst` are from satellite drag simulations of the Hubble Space Telescope (HST) and are sampled from larger datasets in the [Gramacy Lab `tpm` repository](https://bitbucket.org/gramacylab/tpm/src/master/). See Sun et al. (2019), ["Emulating satellite drag from large simulation experiments"](https://arxiv.org/abs/1712.00182), *SIAM/ASA Journal on Uncertainty Quantification* 7(2), 720-759, and Mehta et al. (2014), "Modeling satellite drag coefficients with response surfaces", *Advances in Space Research* 54(8), 1590-1607.
 
 ## Course Outline
 
